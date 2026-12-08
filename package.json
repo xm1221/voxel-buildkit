@@ -9,7 +9,7 @@
   },
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "build": "pnpm -r build && node scripts/make-samples.mjs",
+    "build": "pnpm -r build && node scripts/make-samples.mjs && node scripts/derive-geometry.mjs",
     "test": "pnpm -r test",
     "dev": "pnpm --filter @voxel-buildkit/web dev",
     "fetch-assets": "node scripts/fetch-assets.mjs",
@@ -18,7 +18,9 @@
     "prebuild": "node scripts/fetch-assets.mjs",
     "lint": "pnpm -r exec tsc -p tsconfig.json --noEmit",
     "shoot": "node scripts/shoot-panel.mjs",
-    "make-samples": "node scripts/make-samples.mjs"
+    "make-samples": "node scripts/make-samples.mjs",
+    "fetch-geometry": "node scripts/derive-geometry.mjs",
+    "survey-geometry": "node scripts/survey-geometry.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.57.0",
