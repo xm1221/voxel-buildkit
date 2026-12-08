@@ -667,13 +667,15 @@ async function main(): Promise<void> {
     fail((error as Error).message);
   }
 
-  if (args.flags.has("help") || !args.command) {
-    process.stdout.write(USAGE);
-    process.exit(args.flags.has("help") ? EXIT_OK : EXIT_USAGE);
-  }
+  // `--version` and `--help` must work without a subcommand, so they are checked
+  // before the "no command given" usage branch.
   if (args.flags.has("version")) {
     process.stdout.write("voxel-buildkit 0.1.0\n");
     process.exit(EXIT_OK);
+  }
+  if (args.flags.has("help") || !args.command) {
+    process.stdout.write(USAGE);
+    process.exit(args.flags.has("help") ? EXIT_OK : EXIT_USAGE);
   }
 
   setKnownBlockList(VANILLA_BLOCKS);

@@ -28,22 +28,39 @@ you can branch on.
 | A shell | `voxel-buildkit <cmd>` |
 | Neither | ask the user to run the CLI and paste `--json` output |
 
-MCP config:
-
-```json
-{ "mcpServers": { "voxel-buildkit": { "command": "npx", "args": ["-y", "@voxel-buildkit/mcp"] } } }
-```
-
-CLI:
+The toolkit is **not on npm yet** — it runs from a clone. Build once:
 
 ```bash
-voxel-buildkit info     file.nbt [--json]
-voxel-buildkit validate file.nbt [--json] [--baseline before.nbt]
-voxel-buildkit fix      in.nbt -o out.nbt [--json]
-voxel-buildkit render   file.nbt -o out.svg [--cut-y N] [--slice N]
-voxel-buildkit worldgen lint <dir> [--json]
-voxel-buildkit templates [--out DIR]
+git clone https://github.com/xm1221/voxel-buildkit
+cd voxel-buildkit && pnpm install && pnpm -r build
 ```
+
+MCP config (point `args` at your clone):
+
+```json
+{
+  "mcpServers": {
+    "voxel-buildkit": {
+      "command": "node",
+      "args": ["/absolute/path/voxel-buildkit/packages/mcp/dist/server.js"]
+    }
+  }
+}
+```
+
+CLI (the build output is executable):
+
+```bash
+./packages/cli/dist/main.js info     file.nbt [--json]
+./packages/cli/dist/main.js validate file.nbt [--json] [--baseline before.nbt]
+./packages/cli/dist/main.js fix      in.nbt -o out.nbt [--json]
+./packages/cli/dist/main.js render   file.nbt -o out.svg [--cut-y N] [--slice N]
+./packages/cli/dist/main.js worldgen lint <dir> [--json]
+./packages/cli/dist/main.js templates [--out DIR]
+```
+
+Or symlink it once: `ln -s "$PWD/packages/cli/dist/main.js" ~/.local/bin/voxel-buildkit`
+and then use plain `voxel-buildkit …`.
 
 Exit codes: `0` pass, `1` errors or unusable file, `2` bad invocation.
 
@@ -119,7 +136,7 @@ broad goal, proceed on the defaults below and state your assumptions.
 ### Step 1 — Read the baseline, keep it
 
 ```bash
-voxel-buildkit info original.nbt --json
+voxel-buildkit info original.nbt --json      # assumes the symlink above
 ```
 
 Read `size`, `dataVersion`, `blocks`, `blockEntities`, `jigsaws`, `blocksByName`.

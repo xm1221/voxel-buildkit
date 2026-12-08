@@ -28,8 +28,12 @@ Run the panel locally:
 ```bash
 pnpm --filter @voxel-buildkit/web dev            # http://127.0.0.1:5173
 pnpm --filter @voxel-buildkit/web build
-npx vite preview --port 4599 --host 127.0.0.1    # from apps/web, serves under /voxel-buildkit/
+node scripts/serve-dist.mjs 4599 apps/web/dist   # serves at / and /voxel-buildkit/
 ```
+
+Templates are generated into both `examples/templates/` and
+`apps/web/public/templates/` by `scripts/make-samples.mjs` — one generator, two
+outputs, never a hand-copied second set.
 
 Screenshots (needs the preview server running):
 

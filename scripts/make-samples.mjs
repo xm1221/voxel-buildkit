@@ -15,16 +15,23 @@ import { StructureGrid, TEMPLATES, encodeNbt, validateStructure } from "../packa
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// 1. Starter templates.
+// 1. Starter templates, written to both places they are needed:
+//    - examples/templates/ for the CLI and for browsing the repo;
+//    - apps/web/public/templates/ so the built site can serve them as downloads.
+//    One generator, two outputs: never hand-copy a second set.
 const templatesDir = resolve(repo, "examples/templates");
+const publicTemplatesDir = resolve(repo, "apps/web/public/templates");
 mkdirSync(templatesDir, { recursive: true });
+mkdirSync(publicTemplatesDir, { recursive: true });
 for (const template of TEMPLATES) {
   const grid = template.build();
   const report = validateStructure(grid, { locale: "en" });
   if (!report.ok) {
     throw new Error(`${template.id} does not validate: ${report.errors.map((e) => e.code).join(", ")}`);
   }
-  writeFileSync(resolve(templatesDir, `${template.id}.nbt`), encodeNbt(grid.toRoot(), { compression: "gzip" }));
+  const bytes = encodeNbt(grid.toRoot(), { compression: "gzip" });
+  writeFileSync(resolve(templatesDir, `${template.id}.nbt`), bytes);
+  writeFileSync(resolve(publicTemplatesDir, `${template.id}.nbt`), bytes);
   process.stdout.write(`  ${template.id.padEnd(9)} ${grid.size.join("×").padEnd(10)} ${String(grid.cells.size).padStart(4)} blocks\n`);
 }
 

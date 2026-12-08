@@ -32,17 +32,33 @@ Panel, three steps: open the site, drop a `.nbt` in (or pick a built-in template
 
 ## 给 agent 接入 / Wiring it into an agent
 
+> **尚未发布到 npm / Not published to npm.** 本仓库三个包都是 `private: true`，npm registry 上查不到，任何 `npx` 形式的包名都会返回 404。
+> 下面全部是从源码跑的路径，照抄即可用。发布到 npm 是后续的事，不是现在的能力。
+>
+> All three packages here are `private: true`. They are not on the npm registry,
+> so any `npx <package-name>` for them 404s. Every command below runs from a clone.
+
 ### MCP（三行配置）
+
+先构建一次，然后让宿主直接跑构建产物：
+
+```bash
+git clone https://github.com/xm1221/voxel-buildkit
+cd voxel-buildkit && pnpm install && pnpm -r build
+```
 
 ```json
 {
   "mcpServers": {
-    "voxel-buildkit": { "command": "npx", "args": ["-y", "@voxel-buildkit/mcp"] }
+    "voxel-buildkit": {
+      "command": "node",
+      "args": ["/绝对路径/voxel-buildkit/packages/mcp/dist/server.js"]
+    }
   }
 }
 ```
 
-从源码跑：`node packages/mcp/dist/server.js`（先 `pnpm -r build`）。
+把 `args` 里的路径换成你 clone 下来的真实位置。服务器走 stdio，日志只写 stderr。
 
 七个工具，全部返回结构化 JSON：
 
@@ -56,18 +72,23 @@ Panel, three steps: open the site, drop a `.nbt` in (or pick a built-in template
 | `nbt_list_dir` | 列出目录里的结构（含尺寸方块数） |
 | `nbt_rules` | 列出全部规则 code、标题、默认级别、可调参数 |
 
-### CLI（一行）
+### CLI
 
 ```bash
-npx @voxel-buildkit/cli validate my_house.nbt
+git clone https://github.com/xm1221/voxel-buildkit
+cd voxel-buildkit && pnpm install && pnpm -r build
+
+./packages/cli/dist/main.js validate my_house.nbt
 ```
 
-或者从源码：
+构建产物带 shebang 且可执行（`npm run build` 会 `chmod +x`），所以可以直接调用。想全局用就软链到 PATH：
 
 ```bash
-pnpm install && pnpm -r build
-node packages/cli/dist/main.js validate my_house.nbt
+ln -s "$PWD/packages/cli/dist/main.js" ~/.local/bin/voxel-buildkit
+voxel-buildkit validate my_house.nbt
 ```
+
+包名是 **`voxel-buildkit`**（无 scope，和 bin 同名）。`packages/mcp` 的包名是 `@voxel-buildkit/mcp`，`packages/core` 是 `@voxel-buildkit/core` —— 三个都是 workspace 内部包，`private: true`。
 
 ### SKILL.md
 
@@ -159,8 +180,8 @@ Never read `ok` alone; check `validated`. A normal `--json` run also lists `disa
 | | 给谁 | 入口 |
 |---|---|---|
 | `packages/core` | 库，同构（浏览器 + Node） | `@voxel-buildkit/core` |
-| `packages/cli` | 人 / CI / shell | `voxel-buildkit` |
-| `packages/mcp` | AI agent | `@voxel-buildkit/mcp`（stdio） |
+| `packages/cli` | 人 / CI / shell | `./packages/cli/dist/main.js`（包名 `voxel-buildkit`，未发布） |
+| `packages/mcp` | AI agent | `node packages/mcp/dist/server.js`（stdio，包名 `@voxel-buildkit/mcp`，未发布） |
 | `apps/web` | 人 | 静态站 |
 
 CLI 五个子命令：
@@ -278,9 +299,20 @@ In CI, override with a repo variable — see the `VANILLA_MIRROR` line in the de
 
 ![剖面](docs/screenshots/09-cutaway.png)
 
-内置 4 个模板，全部由本工具程序化生成，不抄任何人的作品：
+内置 4 个模板，全部由本工具程序化生成，不抄任何人的作品（`scripts/make-samples.mjs` 生成，同一份字节同时写进 `examples/templates/` 和站点可下载目录）：
 
 ![模板](docs/screenshots/08-template.png)
+
+**直接下载 .nbt**（gzip 压缩，可直接丢进结构方块或数据包）：
+
+| 模板 | 尺寸 | 下载 |
+|---|---|---|
+| 小木屋 / Timber cabin | 11 × 11 × 9 | <https://xm1221.github.io/voxel-buildkit/templates/cabin.nbt> |
+| 塔楼 / Stone tower | 9 × 22 × 9 | <https://xm1221.github.io/voxel-buildkit/templates/tower.nbt> |
+| 地下地牢房间 / Dungeon room | 15 × 8 × 15 | <https://xm1221.github.io/voxel-buildkit/templates/dungeon.nbt> |
+| 贴地废墟 / Ground ruin | 13 × 6 × 13 | <https://xm1221.github.io/voxel-buildkit/templates/ruin.nbt> |
+
+tailnet 镜像同样可下：`https://xm1221-4c8g.tail29e57f.ts.net:8448/templates/cabin.nbt`。
 
 ---
 

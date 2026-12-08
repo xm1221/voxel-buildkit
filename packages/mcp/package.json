@@ -4,10 +4,11 @@
   "type": "module",
   "license": "MIT",
   "description": "MCP server for Minecraft structure files.",
-  "bin": { "voxel-buildkit-mcp": "./dist/server.js" },
-  "files": ["dist"],
+  "bin": {
+    "voxel-buildkit-mcp": "./dist/server.js"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && chmod +x dist/server.js",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
@@ -18,5 +19,12 @@
   "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.9.3"
+  },
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    }
   }
 }
