@@ -52,6 +52,11 @@ jobs:
       - name: Palette is reproducible
         run: node scripts/derive-palette.mjs --check
 
+      # The docs must not advertise packages that are not on npm, must not name a
+      # package that is not in the workspace, and must not link a missing template.
+      - name: Docs match reality
+        run: node scripts/check-docs.mjs
+
       - name: Build
         run: pnpm -r build
 
@@ -67,6 +72,17 @@ jobs:
             echo "::error::expected 1000+ textures in the built panel, found $count"
             exit 1
           fi
+
+      # The four downloadable templates must survive the build as valid gzip NBT.
+      - name: Assert templates are downloadable
+        run: |
+          set -euo pipefail
+          for t in cabin tower dungeon ruin; do
+            f="apps/web/dist/templates/$t.nbt"
+            test -f "$f" || { echo "::error::missing $f"; exit 1; }
+            gzip -t "$f" || { echo "::error::$f is not valid gzip"; exit 1; }
+            echo "$f  $(stat -c%s "$f") bytes  gzip ok"
+          done
 
       - uses: actions/configure-pages@v5
 
@@ -116,3 +132,11 @@ jobs:
           code3=$(curl -sS -o /dev/null -w '%{http_code}' "${BASE}vanilla/26.3/block/stone.png")
           echo "stone.png → $code3"
           test "$code3" = "200"
+
+          # A template must download as binary and actually be gzip NBT — a 200
+          # with text/html would mean the SPA fallback answered instead.
+          curl -sS -D /tmp/tpl.headers -o /tmp/tpl.nbt "${BASE}templates/cabin.nbt"
+          grep -qi 'content-type: application/octet-stream' /tmp/tpl.headers \
+            || { echo "::error::cabin.nbt did not come back as application/octet-stream"; cat /tmp/tpl.headers; exit 1; }
+          gzip -t /tmp/tpl.nbt || { echo "::error::cabin.nbt is not valid gzip"; exit 1; }
+          echo "cabin.nbt → $(stat -c%s /tmp/tpl.nbt) bytes, gzip ok"
