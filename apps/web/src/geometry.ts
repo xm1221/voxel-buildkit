@@ -77,10 +77,10 @@ const FACE_CORNERS: Record<
   // Corners are given in unit-cube space 0..1 and scaled by the element extent.
   up: { xyz: [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], uv: [[0, 0], [0, 1], [1, 1], [1, 0]] },
   down: { xyz: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], uv: [[0, 0], [1, 0], [1, 1], [0, 1]] },
-  north: { xyz: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]], uv: [[0, 1], [0, 0], [1, 0], [1, 1]] },
-  south: { xyz: [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]], uv: [[0, 1], [0, 0], [1, 0], [1, 1]] },
-  west: { xyz: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], uv: [[0, 1], [0, 0], [1, 0], [1, 1]] },
-  east: { xyz: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], uv: [[0, 1], [0, 0], [1, 0], [1, 1]] },
+  north: { xyz: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]], uv: [[1, 1], [1, 0], [0, 0], [0, 1]] },
+  south: { xyz: [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]], uv: [[1, 1], [1, 0], [0, 0], [0, 1]] },
+  west: { xyz: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], uv: [[1, 1], [1, 0], [0, 0], [0, 1]] },
+  east: { xyz: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], uv: [[1, 1], [1, 0], [0, 0], [0, 1]] },
 };
 
 // ── state matching ──────────────────────────────────────────────────────────
@@ -641,6 +641,13 @@ export function setTextureLoader(instance: THREE.TextureLoader) {
   loader = instance;
 }
 
+/** Resolve a geometry-table texture key to its PNG URL under `base`. */
+export function textureUrl(base: string, textureName: string): string {
+  return textureName.startsWith("entity/")
+    ? `${base}/${textureName}.png`
+    : `${base}/block/${textureName}.png`;
+}
+
 /** Load a texture if needed. Returns null on the first call and populates later. */
 export function requestTexture(base: string | null, textureName: string, onReady: () => void): THREE.Texture | null {
   const cached = textureCache.get(textureName);
@@ -648,7 +655,7 @@ export function requestTexture(base: string | null, textureName: string, onReady
   if (!base || !loader) return null;
 
   const texture = loader.load(
-    `${base}/block/${textureName}.png`,
+    textureUrl(base, textureName),
     (loaded) => {
       loaded.magFilter = THREE.NearestFilter;
       loaded.minFilter = THREE.NearestFilter;
@@ -697,8 +704,12 @@ const TRANSLUCENT = /(^|\/)glass(?!_pane$)|stained_glass|(^|\/)ice$|tinted_glass
 const CUTOUT =
   /leaves|sapling|_door|iron_bars|glass_pane|flower|tulip|dandelion|poppy|orchid|allium|azure_bluet|lily|fern|grass|seagrass|kelp|vine|cobweb|torch|lantern|ladder|rail|chain|candle|stem|bamboo|sugar_cane|sweet_berry|sprouts|wheat|carrot|potato|beetroot|crop|coral|sea_pickle|roots|propagule|sculk_vein|moss|petals|litter|blossom|dripleaf|pitcher|torchflower|mushroom|amethyst|dripstone|repeater|comparator|lever|button|tripwire|hook|redstone|scaffolding|snow|egg|daylight|bell|rod|lightning|spore|cactus|bush|sprout/;
 
+const OPAQUE_OVERRIDE =
+  /(^|\/)((grass_block_(top|side|snow)|snow|moss_block|pale_moss_block|redstone_block|redstone_lamp(_on)?|redstone_ore|deepslate_redstone_ore|amethyst_block|budding_amethyst|dripstone_block|bamboo_(block|planks|mosaic)|stripped_bamboo_block|mushroom_stem|(brown|red)_mushroom_block)$|mossy_)|_coral_block$/;
+
 export function alphaModeFor(textureName: string): AlphaMode {
   if (TRANSLUCENT.test(textureName)) return "translucent";
+  if (OPAQUE_OVERRIDE.test(textureName)) return "opaque";
   if (CUTOUT.test(textureName)) return "cutout";
   return "opaque";
 }

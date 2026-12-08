@@ -129,6 +129,11 @@ test("#9 isFullSolidName / isAirName regression", () => {
     ["minecraft:stone", true],
     ["minecraft:oak_planks", true],
     ["minecraft:stone_bricks", true],
+    ["minecraft:grass_block", true],
+    ["minecraft:oak_log", true],
+    ["minecraft:spruce_log", true],
+    ["minecraft:stripped_oak_log", true],
+    ["minecraft:spruce_leaves", false],
   ] as const) {
     assert.equal(isFullSolidName(name), full, name);
   }

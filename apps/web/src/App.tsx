@@ -78,8 +78,7 @@ export function App() {
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<RendererHandle | null>(null);
-  const perfTimerRef = useRef<number | null>(null);
-  const lastTextureBaseRef = useRef<string | null>(null);
+  const createdForLoadedRef = useRef<LoadedStructure | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const configInputRef = useRef<HTMLInputElement>(null);
 
@@ -182,35 +181,14 @@ export function App() {
     }
   }, []);
 
+  const hasLoaded = loaded !== null;
+
   // ── renderer lifecycle ────────────────────────────────────────────────────
+  // Only create/dispose the WebGLRenderer when the canvas mounts/unmounts or
+  // `textureBase` changes. Grid updates (`runFix`, `undo`, loading a new file)
+  // reuse the existing renderer via `setGrid` below instead of tearing down GL.
   useEffect(() => {
-    if (!loaded || !canvasRef.current) {
-      if (perfTimerRef.current !== null) {
-        window.clearInterval(perfTimerRef.current);
-        perfTimerRef.current = null;
-      }
-      rendererRef.current?.dispose();
-      rendererRef.current = null;
-      lastTextureBaseRef.current = null;
-      return;
-    }
-
-    const textureChanged = rendererRef.current !== null && lastTextureBaseRef.current !== textureBase;
-    if (rendererRef.current && !textureChanged) {
-      rendererRef.current.setGrid(loaded.grid);
-      applyViewportToRenderer(rendererRef.current);
-      rendererRef.current.setGeometryTable(geometry);
-      return;
-    }
-
-    if (rendererRef.current) {
-      if (perfTimerRef.current !== null) {
-        window.clearInterval(perfTimerRef.current);
-        perfTimerRef.current = null;
-      }
-      rendererRef.current.dispose();
-      rendererRef.current = null;
-    }
+    if (!hasLoaded || !canvasRef.current || !loaded) return;
 
     const handle = createRenderer(canvasRef.current, loaded.grid, {
       textureBase,
@@ -219,20 +197,29 @@ export function App() {
       onCutChange: (y) => setCutY(y),
     });
     rendererRef.current = handle;
-    lastTextureBaseRef.current = textureBase;
+    createdForLoadedRef.current = loaded;
     handle.setGeometryTable(geometry);
     applyViewportToRenderer(handle);
-    perfTimerRef.current = window.setInterval(() => setPerf(handle.stats()), 600);
+    const timer = window.setInterval(() => setPerf(handle.stats()), 600);
 
     return () => {
-      if (perfTimerRef.current !== null) {
-        window.clearInterval(perfTimerRef.current);
-        perfTimerRef.current = null;
-      }
+      window.clearInterval(timer);
       handle.dispose();
       rendererRef.current = null;
+      createdForLoadedRef.current = null;
     };
-  }, [loaded, textureBase]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasLoaded, textureBase]);
+
+  // Push grid changes into the existing renderer without recreating WebGL.
+  useEffect(() => {
+    if (!loaded || !rendererRef.current) return;
+    if (createdForLoadedRef.current === loaded) return;
+    createdForLoadedRef.current = loaded;
+    rendererRef.current.setGrid(loaded.grid);
+    applyViewportToRenderer(rendererRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
 
   // Hand the geometry table over once it has loaded (and on every new structure).
   useEffect(() => {
@@ -336,7 +323,6 @@ export function App() {
     setUndoStack((stack) => [...stack, snapshot]);
     setFixLog(result.changes.map((c) => ({ code: c.code, pos: c.pos, description: c.description })));
     setLoaded({ ...loaded });
-    rendererRef.current?.setGrid(loaded.grid);
     setSelected(null);
   }
 
@@ -346,7 +332,6 @@ export function App() {
     setUndoStack((stack) => stack.slice(0, -1));
     setFixLog(null);
     setLoaded({ ...loaded, grid: previous });
-    rendererRef.current?.setGrid(previous);
     setSelected(null);
   }
 
