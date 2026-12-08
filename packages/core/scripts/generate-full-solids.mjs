@@ -175,22 +175,30 @@ function textureIsOpaque(texName) {
   return true;
 }
 
-function isFullCubeElements(elements) {
-  if (!Array.isArray(elements) || elements.length !== 1) return false;
-  const e = elements[0];
-  const from = e.from;
-  const to = e.to;
-  if (!Array.isArray(from) || !Array.isArray(to)) return false;
-  if (from[0] !== 0 || from[1] !== 0 || from[2] !== 0) return false;
-  if (to[0] !== 16 || to[1] !== 16 || to[2] !== 16) return false;
-  if (e.rotation) return false;
-  const faces = e.faces;
-  if (!faces) return false;
-  for (const f of ["down", "up", "north", "south", "west", "east"]) {
-    const face = faces[f];
-    if (!face || face.cullface !== f || face.rotation) return false;
+/** Return the base full-cube element if the model contains an unrotated 0..16 cube with all 6 cullfaces. */
+function findFullCubeElement(elements) {
+  if (!Array.isArray(elements) || elements.length === 0) return null;
+  for (const e of elements) {
+    const from = e.from;
+    const to = e.to;
+    if (!Array.isArray(from) || !Array.isArray(to)) continue;
+    if (from[0] !== 0 || from[1] !== 0 || from[2] !== 0) continue;
+    if (to[0] !== 16 || to[1] !== 16 || to[2] !== 16) continue;
+    if (e.rotation) continue;
+    const faces = e.faces;
+    if (!faces) continue;
+    let allSix = true;
+    for (const f of ["down", "up", "north", "south", "west", "east"]) {
+      const face = faces[f];
+      // UV rotation (`face.rotation`) only spins the texture; the face is still a full cube side.
+      if (!face || face.cullface !== f) {
+        allSix = false;
+        break;
+      }
+    }
+    if (allSix) return e;
   }
-  return true;
+  return null;
 }
 
 function collectModelRefs(blockstate) {
@@ -207,9 +215,10 @@ function collectModelRefs(blockstate) {
 
 function modelIsFullSolid(modelRef) {
   const resolved = resolveModel(modelRef);
-  if (!resolved || !isFullCubeElements(resolved.elements)) return false;
+  const base = resolved ? findFullCubeElement(resolved.elements) : null;
+  if (!resolved || !base) return false;
   const refs = new Set();
-  for (const face of Object.values(resolved.elements[0].faces)) {
+  for (const face of Object.values(base.faces)) {
     const tex = resolveTexture(resolved.textures, face.texture);
     if (tex) refs.add(tex);
   }
@@ -217,11 +226,18 @@ function modelIsFullSolid(modelRef) {
   return refs.size > 0;
 }
 
+/** Blocks that are never treated as full-solid support/occluder cubes even if their texture is opaque. */
+const NON_SOLID_EXCLUSIONS = new Set(["minecraft:jigsaw"]);
+
 const fullSolid = [];
 const notFull = [];
 for (const file of readdirSync(join(REG, "blockstates")).sort()) {
   if (!file.endsWith(".json")) continue;
   const name = "minecraft:" + file.replace(/\.json$/, "");
+  if (name.endsWith("_leaves") || NON_SOLID_EXCLUSIONS.has(name)) {
+    notFull.push(name);
+    continue;
+  }
   const bs = readJson(join(REG, "blockstates", file));
   const refs = collectModelRefs(bs);
   if (refs.length === 0 || !refs.every(modelIsFullSolid)) notFull.push(name);
