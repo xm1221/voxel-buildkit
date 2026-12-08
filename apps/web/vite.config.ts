@@ -18,4 +18,17 @@ export default defineConfig(({ mode }) => ({
     sourcemap: false,
   },
   server: { port: 5173 },
+  // `vite preview` rejects unknown Host headers by default, which breaks serving
+  // the build behind the tailnet reverse proxy. These are the hosts this panel is
+  // actually published on; add your own if you mirror it elsewhere.
+  preview: {
+    port: 4599,
+    host: "127.0.0.1",
+    allowedHosts: [
+      "xm1221-4c8g.tail29e57f.ts.net",
+      "xm1221.github.io",
+      "localhost",
+      "127.0.0.1",
+    ],
+  },
 }));

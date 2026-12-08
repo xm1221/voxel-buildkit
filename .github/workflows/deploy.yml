@@ -113,6 +113,6 @@ jobs:
           test -s /tmp/chunk.js
 
           # And a texture, proving the fetched assets made it into the build.
-          code3=$(curl -sS -o /dev/null -w '%{http_code}' "$BASEvanilla/26.3/block/stone.png")
+          code3=$(curl -sS -o /dev/null -w '%{http_code}' "${BASE}vanilla/26.3/block/stone.png")
           echo "stone.png → $code3"
           test "$code3" = "200"
