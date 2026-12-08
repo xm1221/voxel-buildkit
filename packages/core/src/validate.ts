@@ -15,11 +15,13 @@ import {
   OPP_DIR,
   StructureGrid,
   cellKey,
+  isAirName,
   isFullSolidName,
   type Cell,
   type Dir,
   type Pos,
 } from "./grid.js";
+import { nbtStringify } from "./nbt/tags.js";
 
 import {
   resolveConfig,
@@ -795,7 +797,7 @@ export function validateStructure(grid: StructureGrid, options: ValidateOptions 
 }
 
 function blockIdentity(cell: Cell): string {
-  return `${cell.name}|${JSON.stringify(Object.entries(cell.props).sort())}|${JSON.stringify(cell.nbt ?? null)}`;
+  return `${cell.name}|${JSON.stringify(Object.entries(cell.props).sort())}|${nbtStringify(cell.nbt ?? null)}`;
 }
 
 function DIR_VEC_LOCAL(dir: Dir): Pos {
@@ -816,7 +818,7 @@ function DIR_VEC_LOCAL(dir: Dir): Pos {
 }
 
 function isAirNameLocal(name: string): boolean {
-  return name === "minecraft:air" || name.endsWith("air");
+  return isAirName(name);
 }
 
 function isOptionalHorizontal(dir: string | undefined): dir is Dir {

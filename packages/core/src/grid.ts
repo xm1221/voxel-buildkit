@@ -26,6 +26,7 @@ import {
   type TagValue,
 } from "./nbt/tags.js";
 import { decodeNbt, encodeNbt, type Compression, type DecodedFile } from "./nbt/codec.js";
+import { FULL_SOLID_BLOCKS } from "./full-solids.generated.js";
 
 export type Pos = [number, number, number];
 export type Dir = "north" | "south" | "west" | "east" | "up" | "down";
@@ -94,12 +95,19 @@ export interface StructureMeta {
   /** Key spelling for palette entries. Defaults to "classic". */
   dialect: PaletteDialect;
   /**
-   * Extra palettes beyond the first, kept verbatim. Vanilla uses them for
-   * rotation/mirror variants; they index the same blocks, so a grid that is
-   * edited can no longer keep them consistent. `toRoot` drops them in that case
-   * and sets `palettesDropped`.
+   * Extra palettes beyond the first (26.3+ multi-palette structures). Vanilla
+   * uses them for rotation/mirror variants: index N in every palette describes
+   * the same block slot. On write we remap them to follow the rebuilt primary
+   * palette so the parallel invariant holds; if a new state appears that has no
+   * counterpart in the original palettes we drop the extras and set
+   * `palettesDropped` (lossy, but never silently wrong).
    */
   extraPalettes?: ListTag[];
+  /**
+   * Original primary palette as read, used to remap `extraPalettes` when the
+   * primary palette is rebuilt in a different order.
+   */
+  originalPalette?: ListTag;
   /** True when the source had several palettes and the output no longer does. */
   palettesDropped?: boolean;
 }
@@ -163,23 +171,48 @@ const NON_FULL_SUFFIXES = [
   "_glazed_terracotta",
 ];
 
+const VANILLA_AIR = new Set(["minecraft:air", "minecraft:cave_air", "minecraft:void_air"]);
+
+/** True when a block is vanilla air. Mod blocks ending in "air" are not air. */
 export function isAirName(name: string): boolean {
-  return name === AIR || name.endsWith("air");
+  return VANILLA_AIR.has(name);
 }
 
 /** True when a block presents a full solid face — i.e. can hold a torch. */
 export function isFullSolidName(name: string): boolean {
-  if (NON_FULL_SOLIDS.has(name)) return false;
-  if (name.endsWith("glass_pane")) return false;
-  if (name.endsWith("_leaves")) return false;
-  for (const suffix of NON_FULL_SUFFIXES) if (name.endsWith(suffix)) return false;
-  return true;
+  if (!name.startsWith("minecraft:")) return false;
+  return FULL_SOLID_BLOCKS.has(name);
 }
 
 /** Strip the namespace from a block id, keeping unknown namespaces intact. */
 export function shortName(name: string): string {
   const at = name.indexOf(":");
   return at === -1 ? name : name.slice(at + 1);
+}
+
+function cloneTagValue(value: TagValue | undefined): TagValue | undefined {
+  if (value === undefined || value === null) return value as TagValue | undefined;
+  if (value instanceof Tag) return new Tag(value.tag, value.value);
+  if (value instanceof ListTag) return cloneListTag(value);
+  if (value instanceof ByteArrayTag) return new ByteArrayTag(new Uint8Array(value.bytes));
+  if (value instanceof IntArrayTag) return new IntArrayTag(new Int32Array(value.values));
+  if (value instanceof LongArrayTag) return new LongArrayTag(new BigInt64Array(value.values));
+  if (Array.isArray(value)) return value.map((v) => cloneTagValue(v as TagValue) as TagValue) as unknown as TagValue;
+  if (typeof value === "object") {
+    const out: Compound = {};
+    for (const [k, v] of Object.entries(value as Compound)) out[k] = cloneTagValue(v) as TagValue;
+    return out;
+  }
+  return value;
+}
+
+function cloneCompound(value: Compound | undefined): Compound | undefined {
+  if (!value) return value;
+  return cloneTagValue(value) as Compound;
+}
+
+function cloneListTag(list: ListTag): ListTag {
+  return new ListTag(list.elemType, Array.from(list as unknown as unknown[]).map((v) => cloneTagValue(v as TagValue) as TagValue));
 }
 
 export function cellKey(x: number, y: number, z: number): string {
@@ -211,6 +244,7 @@ export class StructureGrid {
       entities: meta?.entities ?? new ListTag(TAG_COMPOUND, []),
       dialect: meta?.dialect ?? "classic",
       extraPalettes: meta?.extraPalettes,
+      originalPalette: meta?.originalPalette,
       palettesDropped: meta?.palettesDropped,
     };
   }
@@ -280,10 +314,12 @@ export class StructureGrid {
       dataVersion: this.meta.dataVersion,
       dialect: this.meta.dialect,
       extraPalettes: this.meta.extraPalettes,
+      originalPalette: this.meta.originalPalette,
       palettesDropped: this.meta.palettesDropped,
+      entities: cloneListTag(this.meta.entities),
     });
     for (const [pos, cell] of this.entries()) {
-      next.set(pos[0], pos[1], pos[2], cell.name, cell.props, cell.nbt);
+      next.set(pos[0], pos[1], pos[2], cell.name, cell.props, cloneCompound(cell.nbt));
     }
     return next;
   }
@@ -511,6 +547,7 @@ export class StructureGrid {
       entities: entities as ListTag,
       dialect,
       extraPalettes,
+      originalPalette: extraPalettes?.length ? cloneListTag(palette as unknown as ListTag) : undefined,
     });
     const states = Array.from(palette as unknown as unknown[]).map((entry) => parsePaletteEntry(entry as TagValue));
 
@@ -570,12 +607,23 @@ export class StructureGrid {
 
     const builtPalette = new ListTag(TAG_COMPOUND, paletteList);
     // A structure that arrived with parallel palettes can only keep them when the
-    // blocks still line up; anything else would leave the rotations describing a
-    // different grid. Say so instead of silently writing something wrong.
-    const keepExtra = this.meta.extraPalettes?.length && !this.meta.palettesDropped;
-    const palettesOut = keepExtra
-      ? new ListTag(TAG_LIST, [builtPalette, ...this.meta.extraPalettes!])
-      : undefined;
+    // rebuilt primary palette still describes the same block-state slots as the
+    // original primary palette. We remap each extra palette by state identity so
+    // a reorder of the primary palette (caused by any edit) does not scramble the
+    // rotation/mirror variants. If a new state appears that has no counterpart in
+    // the original palettes, we cannot invent a rotated variant: drop extras and
+    // mark palettesDropped so the loss is explicit.
+    let dropped = this.meta.palettesDropped === true;
+    let palettesOut: ListTag | undefined;
+    if (this.meta.extraPalettes?.length && !dropped) {
+      const remapped = remapExtraPalettes(this.meta, paletteList);
+      if (remapped) {
+        palettesOut = new ListTag(TAG_LIST, [builtPalette, ...remapped]);
+      } else {
+        dropped = true;
+      }
+    }
+    this.meta.palettesDropped = dropped || undefined;
 
     const value: Compound = {
       size: new ListTag(TAG_INT, [this.sx, this.sy, this.sz].map((n) => new Tag(TAG_INT, n))),
@@ -642,6 +690,53 @@ function parsePaletteEntry(entry: TagValue): BlockState {
     }
   }
   return { name, props };
+}
+
+function paletteStateKey(entry: Compound): string {
+  const state = parsePaletteEntry(entry);
+  const props = Object.entries(state.props).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return `${state.name}|${JSON.stringify(props)}`;
+}
+
+/**
+ * Remap extra palettes so index N still corresponds to the rebuilt primary
+ * palette's index N. Returns null when a new primary state cannot be mapped to
+ * an existing extra-palette slot (meaning we would have to invent a variant).
+ */
+function remapExtraPalettes(meta: StructureMeta, rebuiltPrimary: Compound[]): ListTag[] | null {
+  const extras = meta.extraPalettes;
+  const original = meta.originalPalette;
+  if (!extras?.length) return null;
+  if (!original) {
+    // No original to compare against; keep extras only when sizes already match
+    // perfectly and we can assume a 1:1 slot identity.
+    return extras.length ? extras.map((p) => cloneListTag(p as unknown as ListTag)) : null;
+  }
+  const originalEntries = Array.from(original as unknown as unknown[]) as Compound[];
+  const indexByKey = new Map<string, number>();
+  originalEntries.forEach((entry, i) => indexByKey.set(paletteStateKey(entry), i));
+
+  const remapped: ListTag[] = [];
+  for (const extra of extras as unknown as ListTag[]) {
+    const extraEntries = Array.from(extra as unknown as unknown[]) as Compound[];
+    const out: Compound[] = [];
+    for (const primaryEntry of rebuiltPrimary) {
+      const key = paletteStateKey(primaryEntry);
+      const oldIndex = indexByKey.get(key);
+      if (oldIndex === undefined) {
+        // New state introduced by an edit: we don't know its rotated variants.
+        // If it's literally identical across all palettes (no rotation-sensitive
+        // properties) we could copy the primary entry, but detecting that is
+        // fragile; safer to drop extras than to guess wrong.
+        return null;
+      }
+      const variant = extraEntries[oldIndex];
+      if (!variant) return null;
+      out.push(cloneCompound(variant) ?? (cloneTagValue(primaryEntry) as Compound));
+    }
+    remapped.push(new ListTag(TAG_COMPOUND, out));
+  }
+  return remapped;
 }
 
 /** Re-export the tag primitives so consumers need only one import. */

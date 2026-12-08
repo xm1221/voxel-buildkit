@@ -47,6 +47,8 @@ interface FixContext {
   grid: StructureGrid;
   locale: "zh" | "en";
   changes: FixChange[];
+  /** Log-only rows (skipped fixes) — must not count as `touched` in the fix loop. */
+  skipLogs: FixChange[];
   /** Blocks the fixer is not allowed to delete. */
   protect: ReadonlySet<string>;
 }
@@ -145,7 +147,7 @@ function fixChestLidBlocked(ctx: FixContext, finding: Finding) {
   const above: Pos = [x, y + 1, z];
   const blocker = ctx.grid.get(...above);
   if (blocker.nbt) {
-    ctx.changes.push({
+    ctx.skipLogs.push({
       code: finding.code,
       pos: finding.pos,
       block: finding.block ?? "",
@@ -157,6 +159,7 @@ function fixChestLidBlocked(ctx: FixContext, finding: Finding) {
     });
     return;
   }
+  if (ctx.protect.has(blocker.name)) return;
   ctx.grid.delete(...above);
   ctx.changes.push({
     code: finding.code,
@@ -389,6 +392,20 @@ function fixDoorUnpaired(ctx: FixContext, finding: Finding) {
   const [x, y, z] = finding.pos;
   const cell = ctx.grid.get(x, y, z);
   const otherY = y + (cell.props.half === "lower" ? 1 : -1);
+  if (!ctx.grid.inBounds(x, otherY, z)) {
+    ctx.grid.delete(x, y, z);
+    ctx.changes.push({
+      code: finding.code,
+      pos: [x, y, z],
+      block: cell.name,
+      description: msg(
+        ctx.locale,
+        "另一半在结构外，删掉这半扇门",
+        "the other half would sit outside the structure; removed this orphan half",
+      ),
+    });
+    return;
+  }
   const other = ctx.grid.get(x, otherY, z);
 
   if (!isAirName(other.name)) {
@@ -447,6 +464,20 @@ function fixBedUnpaired(ctx: FixContext, finding: Finding) {
   const dir = cell.props.part === "foot" ? facing : OPP_DIR[facing];
   const [dx, , dz] = DIR_VEC[dir];
   const target: Pos = [x + dx, y, z + dz];
+  if (!ctx.grid.inBounds(...target)) {
+    ctx.grid.delete(x, y, z);
+    ctx.changes.push({
+      code: finding.code,
+      pos: [x, y, z],
+      block: cell.name,
+      description: msg(
+        ctx.locale,
+        "另一半在结构外，删掉这半张床",
+        "the other half would sit outside the structure; removed this orphan half",
+      ),
+    });
+    return;
+  }
   const existing = ctx.grid.get(...target);
   const wantedPart = cell.props.part === "foot" ? "head" : "foot";
   if (!isAirName(existing.name)) {
@@ -693,6 +724,7 @@ export function applyFixes(grid: StructureGrid, options: FixOptions = {}): FixRe
     grid,
     locale,
     changes: [],
+    skipLogs: [],
     protect: new Set([...DEFAULT_PROTECT, ...(options.protect ?? [])]),
   };
   const maxPasses = options.maxPasses ?? 6;
@@ -733,7 +765,7 @@ export function applyFixes(grid: StructureGrid, options: FixOptions = {}): FixRe
     if (!repairable) break;
   }
 
-  return { changes: ctx.changes, report, passes };
+  return { changes: [...ctx.changes, ...ctx.skipLogs], report, passes };
 }
 
 /** Codes `applyFixes` knows how to repair. Everything else needs a human. */

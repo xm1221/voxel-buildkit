@@ -207,6 +207,15 @@ export function text(value: unknown): string | undefined {
 }
 
 /** Infer the tag id a plain JS value should be written as. */
+/** JSON.stringify replacer: BigInt → decimal string (NBT long tags). */
+export function nbtJsonReplacer(_key: string, value: unknown): unknown {
+  return typeof value === "bigint" ? value.toString() : value;
+}
+
+export function nbtStringify(value: unknown): string {
+  return JSON.stringify(value, nbtJsonReplacer);
+}
+
 export function inferTagId(value: unknown): TagId {
   if (isTag(value)) return value.tag;
   if (value instanceof ByteArrayTag) return TAG_BYTE_ARRAY;

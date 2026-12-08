@@ -7,6 +7,7 @@
  */
 
 import { StructureGrid } from "./grid.js";
+import { text } from "./nbt/tags.js";
 
 export type WorldgenKind = "structure" | "structure_set" | "template_pool" | "unknown";
 
@@ -93,7 +94,10 @@ export function computeStartHeight(yJigsaw: number, yGround: number): number {
 export function findJigsawY(grid: StructureGrid, jigsawName: string): number | null {
   for (const [pos, cell] of grid.entries()) {
     if (cell.name !== "minecraft:jigsaw") continue;
-    if ((cell.props.name ?? cell.props.Name) === jigsawName) return pos[1];
+    const fromBe = cell.nbt ? text(cell.nbt.name) : undefined;
+    const fromProps = cell.props.name ?? cell.props.Name;
+    const id = fromBe ?? fromProps;
+    if (id === jigsawName) return pos[1];
   }
   return null;
 }
