@@ -1,0 +1,24 @@
+{
+  "name": "voxel-buildkit",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Read, validate, fix, and preview Minecraft .nbt structure files.",
+  "bin": {
+    "voxel-buildkit": "./dist/main.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@voxel-buildkit/core": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "@types/node": "^22.10.0"
+  }
+}

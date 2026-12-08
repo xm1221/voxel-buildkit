@@ -1,0 +1,22 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+.tmp/
+
+# Build output
+apps/web/dist/
+
+# ── Asset isolation ──────────────────────────────────────────────────────────
+# Mojang's block textures are copyrighted and 5+ MB. They are fetched at build
+# time by scripts/fetch-assets.mjs and never committed. SOURCE.md stays because
+# it documents where they come from.
+apps/web/public/vanilla/*
+!apps/web/public/vanilla/SOURCE.md
+
+# Vanilla structure fixtures are downloaded by scripts/fetch-fixtures.mjs.
+.cache/
+
+# Never commit the client jar or any pack cache.
+*.jar
+dist-test/
