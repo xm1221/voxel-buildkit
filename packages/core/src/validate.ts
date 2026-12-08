@@ -359,14 +359,21 @@ export function validateStructure(grid: StructureGrid, options: ValidateOptions 
     };
   }
 
-  /** Route a finding through the rule table. `off` means it never surfaces. */
+  /**
+   * Route a finding through the rule table. `off` means it never surfaces.
+   *
+   * Only rules that actually reach an `emit` call are marked as checked, so a
+   * clean structure reports the rules that were evaluated rather than an empty
+   * list — "0 rules ran" on a clean file would be a lie.
+   */
   const emit = (finding: Omit<Finding, "severity">) => {
+    checked.add(finding.code);
     const severity = severityOf(config, finding.code);
     if (severity === "off") return;
-    checked.add(finding.code);
     const resolved: FindingSeverity = severity === "warn" ? "warning" : "error";
     (resolved === "error" ? errors : warnings).push({ ...finding, severity: resolved });
   };
+
 
   for (const [pos, cell] of grid.sortedEntries()) {
     const [x, y, z] = pos;
@@ -751,6 +758,22 @@ export function validateStructure(grid: StructureGrid, options: ValidateOptions 
     (resolved === "error" ? errors : warnings).push({ ...finding, severity: resolved });
   }
 
+  // `checkedRules` means "rules that were evaluated", not "rules that fired". Two
+  // rules are conditional on caller input, so they are excluded when that input is
+  // absent rather than being counted as having run.
+  const notApplicable = new Set<string>();
+  if (!options.baseline) notApplicable.add("jigsaw-mismatch");
+  if (banned.size === 0) notApplicable.add("block-banned");
+  if (!KNOWN_BLOCK_CACHE) notApplicable.add("block-unknown");
+
+  const ran = new Set<string>(checked);
+  for (const rule of RULES) {
+    if (severityOf(config, rule.code) === "off") continue;
+    if (notApplicable.has(rule.code)) continue;
+    if (config.custom.some((c) => c.code === rule.code)) continue;
+    ran.add(rule.code);
+  }
+
   return {
     ok: errors.length === 0,
     errors: sorted(errors),
@@ -758,7 +781,7 @@ export function validateStructure(grid: StructureGrid, options: ValidateOptions 
     validated: true,
     skipped: false,
     disabledRules: config.disabledRules,
-    checkedRules: [...checked].sort(),
+    checkedRules: [...ran].sort(),
     configProblems: config.problems,
     preset: config.preset,
     stats: {
