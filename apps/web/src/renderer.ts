@@ -9,7 +9,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { BLOCK_COLORS, blockColor, isInvisible, type StructureGrid } from "@voxel-buildkit/core";
+import { BLOCK_COLORS, BLOCK_TEXTURES, blockColor, isInvisible, type StructureGrid } from "@voxel-buildkit/core";
 
 export interface RendererHandle {
   dispose: () => void;
@@ -64,28 +64,15 @@ function isFlatColour(name: string): boolean {
 }
 
 /**
- * Texture name for a block id.
+ * The texture a block should be drawn with.
  *
- * The vanilla model chain resolves most blocks to their own name, but stairs,
- * slabs, and panes share a base material. Rather than ship a generated map, we
- * try the obvious candidates and let a 404 fall through to the next.
+ * Comes from the generated `BLOCK_TEXTURES` table, which was resolved through the
+ * real blockstate → model → texture chain. Guessing by stripping `_stairs` / `_slab`
+ * suffixes gets multi-texture blocks wrong — a crafting table needs
+ * `crafting_table_front`, not `crafting_table`.
  */
-function textureCandidates(name: string): string[] {
-  const bare = name.replace("minecraft:", "");
-  const out = [bare];
-  for (const suffix of ["_stairs", "_slab", "_pane", "_fence", "_wall", "_door", "_trapdoor", "_button", "_pressure_plate"]) {
-    if (bare.endsWith(suffix)) {
-      out.push(bare.slice(0, -suffix.length) + (suffix === "_pane" ? "" : ""));
-      out.push(bare.slice(0, -suffix.length) + "_planks");
-    }
-  }
-  if (bare.endsWith("_wood")) out.push(bare.replace("_wood", "_log"));
-  if (bare.includes("_wall_")) out.push(bare.split("_wall_")[0] + "_torch");
-  if (bare.endsWith("_bed")) out.push(bare.replace("_bed", "_wool"));
-  for (const tint of ["_leaves"]) {
-    if (bare.endsWith(tint)) out.push(bare);
-  }
-  return [...new Set(out)];
+function textureNameFor(blockName: string): string | null {
+  return BLOCK_TEXTURES[blockName] ?? null;
 }
 
 export function createRenderer(
@@ -155,15 +142,11 @@ export function createRenderer(
   }
 
   function resolveTexture(name: string): THREE.Texture | null {
-    for (const candidate of textureCandidates(name)) {
-      if (options.textureBase) {
-        const url = `${options.textureBase}/block/${candidate}.png`;
-        void url;
-      }
-      const cached = textureCache.get(candidate);
-      if (cached) return cached;
-      if (!textureCache.has(candidate)) loadTexture(candidate);
-    }
+    const texture = textureNameFor(name);
+    if (!texture) return null;
+    const cached = textureCache.get(texture);
+    if (cached) return cached;
+    if (!textureCache.has(texture)) loadTexture(texture);
     return null;
   }
 

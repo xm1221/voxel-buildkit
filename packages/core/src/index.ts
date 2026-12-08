@@ -7,6 +7,7 @@ export * from "./rules/config.js";
 export * from "./validate.js";
 export * from "./autofix.js";
 export * from "./palette.js";
+export * from "./blocktextures.js";
 export * from "./render-svg.js";
 export * from "./worldgen.js";
 export * from "./templates.js";

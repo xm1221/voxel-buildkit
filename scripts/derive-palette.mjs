@@ -242,6 +242,46 @@ function buildPalette() {
 
   const clean = (value) => (typeof value === "string" ? value.replace(/^minecraft:/, "").replace(/^block\//, "") : null);
 
+  /** The single texture a cube preview should use for this block. */
+  const resolveTexture = (blockId) => {
+    const id = blockId.replace("minecraft:", "");
+    let raw;
+    try {
+      raw = JSON.parse(readFileSync(join(statesDir, `${id}.json`), "utf8"));
+    } catch {
+      return null;
+    }
+    const refs = [];
+    const walk = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "model" && typeof value === "string") {
+          const name = clean(value)?.replace(/^block\//, "");
+          if (name) refs.push(name);
+        } else walk(value);
+      }
+    };
+    walk(raw);
+
+    const tex = {};
+    for (const ref of refs) {
+      for (const [key, value] of Object.entries(modelTextures.get(ref) ?? {})) {
+        const name = clean(value);
+        if (!name || name.startsWith("#")) continue;
+        tex[key] ??= name;
+      }
+    }
+    // A cube preview shows one face: prefer the generic/side/top texture.
+    for (const key of ["all", "side", "top", "front", "particle", "bottom", "torch", "lantern", "edge", "pane", "up", "north", "east"]) {
+      if (tex[key] && !tex[key].includes("/") && colors.has(tex[key])) return tex[key];
+    }
+    for (const value of Object.values(tex)) {
+      if (!value.includes("/") && colors.has(value)) return value;
+    }
+    return null;
+  };
+
   const resolveBlock = (blockId) => {
     const id = blockId.replace("minecraft:", "");
     let raw;
@@ -286,12 +326,15 @@ function buildPalette() {
   };
 
   const out = {};
+  const textures = {};
   for (const blockId of blockIds.sort()) {
     const override = SPRITE_OVERRIDES[blockId];
     const rgb = override ?? resolveBlock(blockId);
     if (rgb) out[blockId] = rgb;
+    const texture = resolveTexture(blockId);
+    if (texture) textures[blockId] = texture;
   }
-  return { out, blockIds, colorCount: colors.size };
+  return { out, textures, blockIds, colorCount: colors.size };
 }
 
 // ── render palette.ts ───────────────────────────────────────────────────────
@@ -342,6 +385,7 @@ async function main() {
 
   const data = buildPalette();
   const rendered = renderFile(data);
+  const renderedTextures = renderTextureFile(data);
 
   const target = join(repo, "packages/core/src/palette.ts");
 
@@ -354,6 +398,16 @@ async function main() {
   const existing = existsSync(target) ? readFileSync(target, "utf8") : "";
 
   if (checkOnly) {
+    const textureTarget = join(repo, "packages/core/src/blocktextures.ts");
+    const existingTextures = existsSync(textureTarget) ? readFileSync(textureTarget, "utf8") : "";
+    if (existingTextures !== renderedTextures) {
+      process.stderr.write(
+        "derive-palette --check: packages/core/src/blocktextures.ts is out of date.\n" +
+          "  Run: node scripts/derive-palette.mjs\n",
+      );
+      process.exitCode = 1;
+      return;
+    }
     if (existing !== next) {
       process.stderr.write(
         "derive-palette --check: packages/core/src/palette.ts is out of date.\n" +
@@ -367,10 +421,51 @@ async function main() {
   }
 
   writeFileSync(target, next);
+  const textureTarget = join(repo, "packages/core/src/blocktextures.ts");
+  writeFileSync(textureTarget, renderedTextures);
+  const distinct = new Set(Object.values(data.textures)).size;
   process.stdout.write(
     `derive-palette: wrote ${Object.keys(data.out).length} colours from ${data.colorCount} textures ` +
       `(${data.blockIds.length} registry entries) → packages/core/src/palette.ts\n`,
   );
+  process.stdout.write(
+    `derive-palette: wrote ${Object.keys(data.textures).length} block→texture mappings ` +
+      `(${distinct} distinct textures) → packages/core/src/blocktextures.ts\n`,
+  );
+}
+
+/** Render `blocktextures.ts`. */
+function renderTextureFile({ textures }) {
+  const names = [...new Set(Object.values(textures))].sort();
+  const lines = [];
+  lines.push("/**");
+  lines.push(" * Which vanilla texture a block should be drawn with.");
+  lines.push(" *");
+  lines.push(" * GENERATED FILE — do not edit. Regenerate with:");
+  lines.push(" *   node scripts/fetch-assets.mjs && node scripts/derive-palette.mjs");
+  lines.push(" *");
+  lines.push(" * Derived from the real blockstate → model → texture chain inside the client jar:");
+  lines.push(" * a block with several textures (a crafting table has a front, a side, and a top)");
+  lines.push(" * resolves to the one a cube preview should show. Guessing by stripping suffixes");
+  lines.push(" * gets exactly those multi-texture blocks wrong.");
+  lines.push(" *");
+  lines.push(" * Values are texture names under `vanilla/<version>/block/`, without the .png.");
+  lines.push(" */");
+  lines.push("");
+  lines.push("export const BLOCK_TEXTURES: Readonly<Record<string, string>> = {");
+  for (const id of Object.keys(textures).sort()) {
+    lines.push(`  ${JSON.stringify(id)}: ${JSON.stringify(textures[id])},`);
+  }
+  lines.push("};");
+  lines.push("");
+  lines.push("/** Every texture name referenced by `BLOCK_TEXTURES`. */");
+  lines.push("export const TEXTURE_NAMES: ReadonlySet<string> = new Set([");
+  for (const name of names) lines.push(`  ${JSON.stringify(name)},`);
+  lines.push("]);");
+  lines.push("");
+  lines.push(`// ${Object.keys(textures).length} blocks → ${names.length} distinct textures.`);
+  lines.push("");
+  return lines.join("\n");
 }
 
 /** The hand-written half of palette.ts, used when regenerating from scratch. */
