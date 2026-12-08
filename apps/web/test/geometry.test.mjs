@@ -209,11 +209,20 @@ if (!existsSync(tablePath)) {
     assert.equal(isolated.length, 1, "an unconnected fence is just its post");
   });
 
-  test("engine-rendered blocks are absent so the renderer can fall back", () => {
-    // These have no JSON geometry; the renderer must draw a solid box instead of
-    // erroring, so their absence from the table is the contract.
-    for (const block of ["minecraft:chest", "minecraft:barrier", "minecraft:air"]) {
-      assert.equal(table.blocks[block], undefined, `${block} must not claim geometry`);
+  test("chest geometry uses entity sheets; banners and shulkers still fall back", () => {
+    assert.ok(table.blocks["minecraft:chest"], "chest geometry must be present in this integration table");
+    const models = resolveModels("minecraft:chest", { facing: "north", type: "single", waterlogged: "false" });
+    assert.ok(models.length >= 1, "chest must resolve a model");
+    const textures = new Set();
+    for (const element of table.models[models[0].m].e) {
+      for (const face of element[7]) {
+        if (face) textures.add(table.textures[face[0]]);
+      }
+    }
+    assert.ok([...textures].some((name) => name.startsWith("entity/chest/")), `expected entity/chest sheet, got ${[...textures].join(",")}`);
+
+    for (const block of ["minecraft:white_banner", "minecraft:shulker_box", "minecraft:player_head", "minecraft:barrier", "minecraft:air"]) {
+      assert.equal(table.blocks[block], undefined, `${block} must still fall back to a solid box`);
     }
   });
 

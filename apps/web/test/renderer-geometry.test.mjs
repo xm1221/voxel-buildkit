@@ -12,6 +12,7 @@ import {
   legacyInstancedGeometryBatchKeyByHiddenCount,
   mergeMultipartGeometries,
   rotateDirection,
+  buildGeometry,
 } from "../dist-test/geometry.js";
 
 /**
@@ -204,9 +205,121 @@ if (!existsSync(tablePath)) {
     assert.ok(withDir > 5000, `expected thousands of cullface directions, got ${withDir}`);
   });
 
+  function horizontalQuadsForTexture(built, textureName) {
+    const uv = built.geometry.getAttribute("uv");
+    const norm = built.geometry.getAttribute("normal");
+    const materialIndex = built.groupTextures.indexOf(textureName);
+    if (materialIndex < 0) return [];
+    const out = [];
+    let vertBase = 0;
+    for (let g = 0; g < built.geometry.groups.length; g++) {
+      const group = built.geometry.groups[g];
+      const quadCount = group.count / 6;
+      if (g === materialIndex) {
+        for (let q = 0; q < quadCount; q++) {
+          const v = vertBase + q * 4;
+          const n = [norm.getX(v), norm.getY(v), norm.getZ(v)];
+          if (Math.abs(n[0]) < 0.5 && Math.abs(n[2]) < 0.5) continue;
+          const uvs = [];
+          for (let i = 0; i < 4; i++) uvs.push([uv.getX(v + i), uv.getY(v + i)]);
+          out.push({ n, uvs });
+        }
+      }
+      vertBase += quadCount * 4;
+    }
+    return out;
+  }
+
+  const FURNACE_MODEL = table.blocks["minecraft:furnace"].v["facing=north,lit=false"][0].m;
+  const CRAFTING_MODEL = table.blocks["minecraft:crafting_table"].v[""][0].m;
+
+  test("#2 cullface null survives even when every world face is occluded", () => {
+    const models = resolveModels(table, "minecraft:oak_stairs", {
+      facing: "north",
+      half: "bottom",
+      shape: "straight",
+      waterlogged: "false",
+    });
+    const allWorldFaces = new Set([0, 1, 2, 3, 4, 5]);
+    const built = buildGeometry(table, models[0].m, 0, 0, false, allWorldFaces);
+    assert.ok(built.geometry.getAttribute("position").count > 0, "inner stair faces must remain");
+    built.geometry.dispose();
+  });
+
+  test("#2 rotated cullface culls against world east at y=90", () => {
+    const northOccluded = new Set([2]);
+    const eastOccluded = new Set([5]);
+    const northBlock = buildGeometry(table, FURNACE_MODEL, 0, 90, false, northOccluded);
+    const eastBlock = buildGeometry(table, FURNACE_MODEL, 0, 90, false, eastOccluded);
+    assert.ok(
+      horizontalQuadsForTexture(northBlock, "furnace_front").length > 0,
+      "world north solid must not cull a furnace mouth facing east",
+    );
+    assert.equal(
+      horizontalQuadsForTexture(eastBlock, "furnace_front").length,
+      0,
+      "world east solid must cull the mouth when the furnace faces east",
+    );
+    northBlock.geometry.dispose();
+    eastBlock.geometry.dispose();
+  });
+
+  test("#2 y=0 cullface north still culls against world north, not east", () => {
+    const northOccluded = new Set([2]);
+    const eastOccluded = new Set([5]);
+    const northBlock = buildGeometry(table, FURNACE_MODEL, 0, 0, false, northOccluded);
+    const eastBlock = buildGeometry(table, FURNACE_MODEL, 0, 0, false, eastOccluded);
+    assert.equal(horizontalQuadsForTexture(northBlock, "furnace_front").length, 0);
+    assert.ok(horizontalQuadsForTexture(eastBlock, "furnace_front").length > 0);
+    northBlock.geometry.dispose();
+    eastBlock.geometry.dispose();
+  });
+
   test("#4 y=90 rotates a north cullface onto east, not west", () => {
     assert.equal(rotateDirection("north", 0, 90), "east");
     assert.notEqual(rotateDirection("north", 0, 90), "west");
+  });
+
+  test("#4 furnace facing east puts furnace_front normal on +X without mirroring UV", () => {
+    const north = buildGeometry(table, FURNACE_MODEL, 0, 0, false, new Set());
+    const east = buildGeometry(table, FURNACE_MODEL, 0, 90, false, new Set());
+    const northFront = horizontalQuadsForTexture(north, "furnace_front").find((q) => q.n[2] < -0.5);
+    const eastFront = horizontalQuadsForTexture(east, "furnace_front").find((q) => q.n[0] > 0.5);
+    assert.ok(northFront, "north-facing furnace must expose a north mouth quad");
+    assert.ok(eastFront, "y=90 must expose furnace_front on +X");
+    assert.deepEqual(eastFront.uvs, northFront.uvs, "mouth UV rectangle must not mirror when spun to east");
+    north.geometry.dispose();
+    east.geometry.dispose();
+  });
+
+  test("#4 element.rotation.rescale expands y-rotated cross models toward full width", () => {
+    const saplingId = table.models.findIndex((m) => m.n === "acacia_sapling");
+    assert.ok(saplingId >= 0, "fixture must include acacia_sapling");
+    const built = buildGeometry(table, saplingId, 0, 0, false, new Set());
+    const pos = built.geometry.getAttribute("position");
+    let minx = 9;
+    let maxx = -9;
+    for (let i = 0; i < pos.count; i++) {
+      minx = Math.min(minx, pos.getX(i));
+      maxx = Math.max(maxx, pos.getX(i));
+    }
+    assert.ok(maxx - minx > 0.75, `rescale should widen 45deg crosses beyond shrink-wrapped quads (${maxx - minx})`);
+    built.geometry.dispose();
+  });
+
+  test("#4 crafting_table side faces keep the same UV rectangle at y=90", () => {
+    const north = buildGeometry(table, CRAFTING_MODEL, 0, 0, false, new Set());
+    const east = buildGeometry(table, CRAFTING_MODEL, 0, 90, false, new Set());
+    const pick = (built, axis) =>
+      horizontalQuadsForTexture(built, "crafting_table_front").find((q) =>
+        Math.sign(q.n[axis === "x" ? 0 : 2]) === (axis === "x" ? 1 : -1),
+      );
+    const northFace = pick(north, "z");
+    const eastFace = pick(east, "x");
+    assert.ok(northFace && eastFace, "crafting_table_front must appear on the rotated side");
+    assert.deepEqual(eastFace.uvs, northFace.uvs);
+    north.geometry.dispose();
+    east.geometry.dispose();
   });
 
   test("#4 the registry agrees: furnace facing=east is y=90", () => {

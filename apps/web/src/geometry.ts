@@ -298,7 +298,7 @@ export function buildGeometry(
   modelIndex: number,
   rotationX: number,
   rotationY: number,
-  _uvlock: boolean,
+  uvlock: boolean,
   skipFaces?: ReadonlySet<number>,
 ): BuiltMesh {
   const model = table.models[modelIndex];
@@ -371,8 +371,11 @@ export function buildGeometry(
         return [uu(u), vv(v)];
       });
 
-      // Face-local `rotation` rotates the texture within the face (0/90/180/270).
-      const rotated = rotateUV(uvCorners, faceRotation ?? 0);
+      // Face-local `rotation` plus blockstate UV spin when uvlock is false (vanilla keeps
+      // up/down textures world-aligned). Side faces keep face-local UV with blockstate rotation;
+      // directional blocks like furnaces bake that into the model north face.
+      const blockUvDegrees = uvlock ? 0 : blockstateUvRotation(faceName, rotationX, rotationY);
+      const rotated = rotateUV(uvCorners, (faceRotation ?? 0) + blockUvDegrees);
 
       // Element rotation, applied about its origin.
       const applyRotation = (p: [number, number, number]): [number, number, number] => {
@@ -385,6 +388,19 @@ export function buildGeometry(
           let dx = x - ox;
           let dy = y - oy;
           let dz = z - oz;
+          if (rotation.rescale && angle !== 0) {
+            const factor = 1 / Math.abs(cos);
+            if (rotation.axis === "x") {
+              dy *= factor;
+              dz *= factor;
+            } else if (rotation.axis === "y") {
+              dx *= factor;
+              dz *= factor;
+            } else {
+              dx *= factor;
+              dy *= factor;
+            }
+          }
           if (rotation.axis === "x") {
             const ny = dy * cos - dz * sin;
             const nz = dy * sin + dz * cos;
@@ -536,6 +552,30 @@ export function rotateDirection(direction: string, rotationX: number, rotationY:
     if (vec[0] === rounded[0] && vec[1] === rounded[1] && vec[2] === rounded[2]) return name;
   }
   return direction;
+}
+
+/**
+ * Degrees to add to a face's texture rotation when `uvlock` is false.
+ *
+ * Vanilla only re-spins up/down UVs from blockstate x/y. Side faces keep their model
+ * rects and follow geometry rotation (furnaces, crafting tables, doors). X-only states on
+ * horizontal faces are out of scope for this table-driven batch.
+ */
+export function blockstateUvRotation(
+  faceName: (typeof FACE_ORDER)[number],
+  rotationX: number,
+  rotationY: number,
+): number {
+  if (faceName !== "up" && faceName !== "down") return 0;
+  if (rotationX === 0 && rotationY === 0) return 0;
+  const y = ((rotationY % 360) + 360) % 360;
+  let degrees = 0;
+  if (y === 90) degrees = 270;
+  else if (y === 180) degrees = 180;
+  else if (y === 270) degrees = 90;
+  const x = ((rotationX % 360) + 360) % 360;
+  if (x === 180) degrees = (degrees + 180) % 360;
+  return degrees;
 }
 
 function computeNormal(a: [number, number, number], b: [number, number, number], c: [number, number, number]): [number, number, number] {
