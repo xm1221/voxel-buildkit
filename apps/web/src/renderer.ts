@@ -16,7 +16,10 @@ import { blockColor, isInvisible, type StructureGrid } from "@voxel-buildkit/cor
 import {
   buildGeometry,
   hiddenFaces,
+  hiddenMaskKey,
+  instancedGeometryBatchKey,
   materialsFor,
+  mergeMultipartGeometries,
   needsFallbackBox,
   requestTexture,
   resolveModels,
@@ -191,7 +194,7 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
             const neighbour = currentGrid.nameAt(pos[0] + dx, ny, pos[2] + dz);
             return isFullSolidName(neighbour);
           });
-          const maskKey = [...hidden].sort((a, b) => a - b).join("");
+          const maskKey = hiddenMaskKey(hidden);
           const parts: Array<{ geometry: THREE.BufferGeometry; groupTextures: string[] }> = [];
           for (const model of models) {
             const cacheKey = `${model.m}|${model.x ?? 0}|${model.y ?? 0}|${model.u ?? 0}|${maskKey}`;
@@ -214,7 +217,7 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
             // both hid one face, so they shared a bucket and one of them lost a face
             // that was actually exposed. The mask has at most 64 values per model,
             // which is a fine bucket count.
-            key = `g:${models.map((m) => `${m.m}|${m.x ?? 0}|${m.y ?? 0}`).join("+")}|h${maskKey}`;
+            key = instancedGeometryBatchKey(models, hidden);
             entry = parts.length === 1 ? parts[0] : mergeParts(parts, key);
           }
         }
@@ -288,55 +291,7 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
   function mergeParts(parts: Array<{ geometry: THREE.BufferGeometry; groupTextures: string[] }>, key: string) {
     const cached = geometryCache.get(key);
     if (cached) return cached;
-
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const normals: number[] = [];
-    const indices: number[] = [];
-    const groupTextures: string[] = [];
-    const groups: Array<{ start: number; count: number; materialIndex: number }> = [];
-    let vertexOffset = 0;
-    let indexOffset = 0;
-    let materialIndex = 0;
-
-    for (const part of parts) {
-      const position = part.geometry.getAttribute("position");
-      const uv = part.geometry.getAttribute("uv");
-      const normal = part.geometry.getAttribute("normal");
-      const index = part.geometry.index!;
-      for (let i = 0; i < position.count; i++) {
-        positions.push(position.getX(i), position.getY(i), position.getZ(i));
-        uvs.push(uv.getX(i), uv.getY(i));
-        normals.push(normal.getX(i), normal.getY(i), normal.getZ(i));
-      }
-      for (let i = 0; i < index.count; i++) indices.push(index.getX(i) + vertexOffset);
-
-      // Mirror the source geometry's own group layout; fall back to one group for
-      // the whole part if it had none.
-      const sourceGroups = part.geometry.groups;
-      if (sourceGroups.length) {
-        for (const group of sourceGroups) {
-          groups.push({ start: indexOffset + group.start, count: group.count, materialIndex });
-          materialIndex++;
-        }
-      } else {
-        groups.push({ start: indexOffset, count: index.count, materialIndex });
-        materialIndex++;
-      }
-
-      indexOffset += index.count;
-      vertexOffset += position.count;
-      groupTextures.push(...part.groupTextures);
-    }
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-    geometry.setIndex(indices);
-    for (const group of groups) geometry.addGroup(group.start, group.count, group.materialIndex);
-
-    const merged = { geometry, groupTextures };
+    const merged = mergeMultipartGeometries(parts);
     geometryCache.set(key, merged);
     return merged;
   }

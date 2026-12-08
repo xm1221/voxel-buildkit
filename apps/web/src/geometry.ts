@@ -85,7 +85,7 @@ const FACE_CORNERS: Record<
 
 // ── state matching ──────────────────────────────────────────────────────────
 
-function whenMatches(when: Record<string, unknown> | null, props: Record<string, string>): boolean {
+export function whenMatches(when: Record<string, unknown> | null, props: Record<string, string>): boolean {
   if (!when) return true;
   const or = when.OR;
   if (Array.isArray(or)) return or.some((w) => whenMatches(w as Record<string, unknown>, props));
@@ -166,12 +166,95 @@ export function resolveModels(
   return out;
 }
 
+/** Sorted face-index digits for a hidden-face set; used in geometry cache and batch keys. */
+export function hiddenMaskKey(hidden: ReadonlySet<number>): string {
+  return [...hidden].sort((a, b) => a - b).join("");
+}
+
+/** InstancedMesh bucket key: model rotations plus the full hidden-face mask (not a count). */
+export function instancedGeometryBatchKey(
+  models: Array<{ m: number; x?: number; y?: number }>,
+  hidden: ReadonlySet<number>,
+): string {
+  return `g:${models.map((m) => `${m.m}|${m.x ?? 0}|${m.y ?? 0}`).join("+")}|h${hiddenMaskKey(hidden)}`;
+}
+
+/** Pre-fix batch key (hidden.size only); tests use this as a reverse control for #1. */
+export function legacyInstancedGeometryBatchKeyByHiddenCount(
+  models: Array<{ m: number; x?: number; y?: number }>,
+  hidden: ReadonlySet<number>,
+): string {
+  return `g:${models.map((m) => `${m.m}|${m.x ?? 0}|${m.y ?? 0}`).join("+")}|h${hidden.size}`;
+}
+
 // ── mesh building ───────────────────────────────────────────────────────────
 
 export interface BuiltMesh {
   geometry: THREE.BufferGeometry;
   /** Texture name per geometry group, in group order. */
   groupTextures: string[];
+}
+
+/**
+ * Merge multipart model parts into one BufferGeometry.
+ *
+ * When `writeMaterialGroups` is true (default), each part contributes material groups so
+ * InstancedMesh with an array of materials actually draws. The old renderer omitted
+ * addGroup and multipart blocks vanished.
+ */
+export function mergeMultipartGeometries(
+  parts: BuiltMesh[],
+  options?: { writeMaterialGroups?: boolean },
+): BuiltMesh {
+  const writeMaterialGroups = options?.writeMaterialGroups !== false;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  const groupTextures: string[] = [];
+  const groups: Array<{ start: number; count: number; materialIndex: number }> = [];
+  let vertexOffset = 0;
+  let indexOffset = 0;
+  let materialIndex = 0;
+
+  for (const part of parts) {
+    const position = part.geometry.getAttribute("position");
+    const uv = part.geometry.getAttribute("uv");
+    const normal = part.geometry.getAttribute("normal");
+    const index = part.geometry.index!;
+    for (let i = 0; i < position.count; i++) {
+      positions.push(position.getX(i), position.getY(i), position.getZ(i));
+      uvs.push(uv.getX(i), uv.getY(i));
+      normals.push(normal.getX(i), normal.getY(i), normal.getZ(i));
+    }
+    for (let i = 0; i < index.count; i++) indices.push(index.getX(i) + vertexOffset);
+
+    const sourceGroups = part.geometry.groups;
+    if (sourceGroups.length) {
+      for (const group of sourceGroups) {
+        groups.push({ start: indexOffset + group.start, count: group.count, materialIndex });
+        materialIndex++;
+      }
+    } else {
+      groups.push({ start: indexOffset, count: index.count, materialIndex });
+      materialIndex++;
+    }
+
+    indexOffset += index.count;
+    vertexOffset += position.count;
+    groupTextures.push(...part.groupTextures);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  if (writeMaterialGroups) {
+    for (const group of groups) geometry.addGroup(group.start, group.count, group.materialIndex);
+  }
+
+  return { geometry, groupTextures };
 }
 
 /** Key that identifies a reusable geometry: model id plus applied rotations. */

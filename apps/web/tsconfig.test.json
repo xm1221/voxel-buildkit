@@ -15,5 +15,5 @@
     "allowImportingTsExtensions": false,
     "moduleResolution": "bundler"
   },
-  "include": ["src/rules-state.ts", "src/i18n.ts"]
+  "include": ["src/rules-state.ts", "src/i18n.ts", "src/geometry.ts"]
 }
