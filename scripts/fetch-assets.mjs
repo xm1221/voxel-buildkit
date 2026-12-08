@@ -13,7 +13,7 @@
 import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { resolveSources, describeSources, rewriteToMirror } from "./lib/sources.mjs";
-import { listRemoteZip, extractRemoteZip } from "./lib/remote-zip.mjs";
+import { extractRemoteZip, ensureArchiveOnDisk, resolveFetchMode } from "./lib/remote-zip.mjs";
 
 const WANTED_PREFIXES = ["assets/minecraft/textures/block/", "assets/minecraft/textures/colormap/"];
 
@@ -126,14 +126,23 @@ async function main() {
   const finalClientUrl = rewriteToMirror(clientUrl, sources);
   log(`  client jar ${(meta.downloads.client.size / 1e6).toFixed(1)} MB`);
 
-  // 3. Stream the entries we want straight out of the jar over HTTP ranges.
+  // 3. Extract the entries we want. Range mode streams them straight out of the
+  //    remote jar; whole-file mode (used with a mirror) downloads it once instead.
   const headers = { "User-Agent": "voxel-buildkit/0.1.0 (+https://github.com/xm1221/voxel-buildkit)" };
-  const wanted = await listRemoteZip(
+  const mode = resolveFetchMode(sources);
+  const jarcache = join(resolve(sources.cacheDir), "jar");
+  if (mode === "whole") {
+    log(`  mode: whole-file (mirror in use; range requests would be throttled)`);
+  }
+  const archivePath = mode === "whole" ? await ensureArchiveOnDisk(finalClientUrl, jarcache, headers) : null;
+
+  const wanted = [];
+  await extractRemoteZip(
     finalClientUrl,
     (name) => WANTED_PREFIXES.some((prefix) => name.startsWith(prefix)) && name.endsWith(".png"),
-    headers,
+    () => {},
+    { headers, mode, archivePath, onList: (entries) => wanted.push(...entries) },
   );
-
   if (!wanted.length) {
     throw new Error(`no matching textures inside the client jar (looked for ${WANTED_PREFIXES.join(", ")})`);
   }
@@ -162,6 +171,8 @@ async function main() {
     },
     {
       headers,
+      mode,
+      archivePath,
       onProgress: (done, total) => log(`  … ${done}/${total}`),
     },
   );
@@ -181,6 +192,7 @@ async function main() {
         pistonBase: sources.pistonBase,
         dataBase: sources.dataBase,
         mirror: sources.mirror || null,
+        fetchMode: mode,
         clientJar: finalClientUrl,
       },
       null,

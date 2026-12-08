@@ -259,6 +259,15 @@ VANILLA_MIRROR=https://mirror.example.org pnpm fetch-assets
 MOJANG_DATA_BASE=https://my-cdn.example.org pnpm fetch-assets
 ```
 
+**两种抓取模式**（脚本自动选，实测过）：
+
+| 模式 | 何时用 | 行为 |
+|---|---|---|
+| `range`（默认） | 直连 Mojang | HTTP Range 逐条取需要的条目，**41 MB jar 不落盘** |
+| `whole` | 配置了 `VANILLA_MIRROR` | 整份下载一次到 `.cache/vanilla/jar/` 再本地解包 |
+
+镜像会限速几百个小 Range 请求（BMCLAPI 在几百次后返回 429），所以配了镜像就自动切 `whole`。强制指定用 `ZIP_FETCH_MODE=range|whole`。两种情况产物字节完全一样。
+
 CI 里用 repo variable 覆盖，见 `.github/workflows/deploy.yml` 的 `VANILLA_MIRROR` 一行。
 
 In CI, override with a repo variable — see the `VANILLA_MIRROR` line in the deploy workflow.

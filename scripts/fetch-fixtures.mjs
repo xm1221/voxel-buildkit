@@ -12,7 +12,7 @@
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { resolveSources, describeSources, rewriteToMirror } from "./lib/sources.mjs";
-import { listRemoteZip, extractRemoteZip } from "./lib/remote-zip.mjs";
+import { extractRemoteZip, ensureArchiveOnDisk, resolveFetchMode } from "./lib/remote-zip.mjs";
 
 const PREFIXES = ["data/minecraft/structure/", "data/minecraft/structures/"];
 
@@ -93,7 +93,17 @@ async function main() {
   const headers = { "User-Agent": "voxel-buildkit/0.1.0 (+https://github.com/xm1221/voxel-buildkit)" };
   const match = (name) => PREFIXES.some((p) => name.startsWith(p)) && name.endsWith(".nbt");
 
-  const all = await listRemoteZip(finalUrl, match, headers);
+  const mode = resolveFetchMode(sources);
+  const archivePath =
+    mode === "whole" ? await ensureArchiveOnDisk(finalUrl, join(resolve(sources.fixtureCacheDir), "jar"), headers) : null;
+
+  const all = [];
+  await extractRemoteZip(finalUrl, match, () => {}, {
+    headers,
+    mode,
+    archivePath,
+    onList: (entries) => all.push(...entries),
+  });
   const wanted = Number.isFinite(flags.limit) ? all.slice(0, flags.limit) : all;
   if (!wanted.length) throw new Error(`no structures inside the client jar (looked for ${PREFIXES.join(", ")})`);
   log(`  jar contains ${all.length} structures, taking ${wanted.length}`);
@@ -116,7 +126,7 @@ async function main() {
       count++;
       bytes += data.length;
     },
-    { headers, onProgress: (done, total) => log(`  … ${done}/${total}`) },
+    { headers, mode, archivePath, onProgress: (done, total) => log(`  … ${done}/${total}`) },
   );
 
   writeFileSync(

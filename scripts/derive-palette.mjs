@@ -24,7 +24,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 
 import { join, resolve } from "node:path";
 import { inflateRawSync, inflateSync } from "node:zlib";
 import { resolveSources, rewriteToMirror } from "./lib/sources.mjs";
-import { listRemoteZip, extractRemoteZip } from "./lib/remote-zip.mjs";
+import { extractRemoteZip, ensureArchiveOnDisk, resolveFetchMode } from "./lib/remote-zip.mjs";
 
 const repo = resolve(import.meta.dirname, "..");
 const checkOnly = process.argv.includes("--check");
@@ -173,7 +173,17 @@ async function ensureRegistry(sources) {
     (name.startsWith("assets/minecraft/blockstates/") || name.startsWith("assets/minecraft/models/block/")) &&
     name.endsWith(".json");
 
-  const all = await listRemoteZip(jar, wanted, headers);
+  const mode = resolveFetchMode(sources);
+  const archivePath =
+    mode === "whole" ? await ensureArchiveOnDisk(jar, join(resolve(sources.cacheDir), "jar"), headers) : null;
+
+  const all = [];
+  await extractRemoteZip(jar, wanted, () => {}, {
+    headers,
+    mode,
+    archivePath,
+    onList: (entries) => all.push(...entries),
+  });
   process.stdout.write(`registry: extracting ${all.length} JSON files from the client jar\n`);
   const keep = new Set(all.map((e) => e.name));
   await extractRemoteZip(
@@ -185,7 +195,7 @@ async function ensureRegistry(sources) {
       mkdirSync(join(target, ".."), { recursive: true });
       writeFileSync(target, data);
     },
-    { headers },
+    { headers, mode, archivePath },
   );
 }
 
