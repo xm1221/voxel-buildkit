@@ -7,6 +7,7 @@ import {
   applyFixes,
   decodeNbt,
   encodeNbt,
+  isInvisible,
   validateStructure,
   type Finding,
 } from "@voxel-buildkit/core";
@@ -197,9 +198,22 @@ export function App() {
     rendererRef.current?.setWireframe(wireframe);
   }, [wireframe]);
 
+  // Selecting an issue moves the camera AND opens the inspector for that block,
+  // so clicking "door is missing its other half" tells you which door, with its
+  // blockstate, in the same gesture.
   useEffect(() => {
     rendererRef.current?.focus(selected);
-  }, [selected]);
+    if (!selected || !loaded) {
+      setPicked(null);
+      return;
+    }
+    const cell = loaded.grid.get(...selected);
+    if (!cell || isInvisible(cell.name)) {
+      setPicked(null);
+      return;
+    }
+    setPicked({ pos: selected, block: cell.name, props: { ...cell.props } });
+  }, [selected, loaded]);
 
   // ── validation ────────────────────────────────────────────────────────────
   const config = useMemo(() => toResolvedConfig(overrides), [overrides]);
