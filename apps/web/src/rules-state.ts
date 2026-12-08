@@ -7,10 +7,36 @@
  * CLI and MCP server read directly.
  */
 
-import { RULES, presetSeverities, type PresetName, type Severity } from "@voxel-buildkit/core";
-import { resolveConfig, type RawConfig, type ResolvedConfig } from "@voxel-buildkit/core";
+import {
+  RULES,
+  presetSeverities,
+  setKnownBlockList,
+  VANILLA_BLOCKS,
+  resolveConfig,
+  type PresetName,
+  type RawConfig,
+  type ResolvedConfig,
+  type Severity,
+} from "@voxel-buildkit/core";
 
 export const RULES_STORAGE_KEY = "voxel-buildkit.rules";
+
+let vanillaCatalogReady = false;
+
+/** Register the vanilla block catalogue so `block-unknown` can run in the panel. */
+export function ensureVanillaBlockCatalog(): void {
+  if (vanillaCatalogReady) return;
+  setKnownBlockList(VANILLA_BLOCKS);
+  vanillaCatalogReady = true;
+}
+
+/** Deferred import so the first paint does not wait on the full block-id table. */
+export async function ensureVanillaBlockCatalogLazy(): Promise<void> {
+  if (vanillaCatalogReady) return;
+  const core = await import("@voxel-buildkit/core");
+  core.setKnownBlockList(core.VANILLA_BLOCKS);
+  vanillaCatalogReady = true;
+}
 
 export interface RuleOverrides {
   preset: PresetName;

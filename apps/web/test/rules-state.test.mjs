@@ -24,6 +24,7 @@ const {
   countDisabled,
   effectiveOption,
   effectiveSeverity,
+  ensureVanillaBlockCatalog,
   exportConfig,
   groupRules,
   importConfig,
@@ -33,7 +34,50 @@ const {
   writeOverrides,
 } = await import("../dist-test/rules-state.js");
 
-const { RULES } = await import("@voxel-buildkit/core");
+const { RULES, StructureGrid, VANILLA_BLOCKS, setKnownBlockList, validateStructure } = await import(
+  "@voxel-buildkit/core",
+);
+
+test("#11 ensureVanillaBlockCatalog enables block-unknown with reverse control", () => {
+  const grid = new StructureGrid(2, 2, 2);
+  grid.set(0, 0, 0, "minecraft:faux_stone_xyz");
+  const withoutCatalog = validateStructure(grid, { locale: "en", config: toResolvedConfig(DEFAULT_OVERRIDES) });
+  assert.equal(
+    withoutCatalog.warnings.some((f) => f.code === "block-unknown"),
+    false,
+    "reverse: without the catalogue block-unknown is skipped",
+  );
+
+  ensureVanillaBlockCatalog();
+  const withCatalog = validateStructure(grid, { locale: "en", config: toResolvedConfig(DEFAULT_OVERRIDES) });
+  assert.ok(
+    withCatalog.warnings.some((f) => f.code === "block-unknown" && f.block === "minecraft:faux_stone_xyz"),
+    "unknown minecraft ids must warn once the catalogue is registered",
+  );
+
+  const off = {
+    ...DEFAULT_OVERRIDES,
+    severities: { "block-unknown": "off" },
+  };
+  const muted = validateStructure(grid, { locale: "en", config: toResolvedConfig(off) });
+  assert.equal(
+    muted.warnings.some((f) => f.code === "block-unknown"),
+    false,
+    "turning the rule off must silence the finding",
+  );
+
+  assert.ok(VANILLA_BLOCKS.has("minecraft:stone"), "sanity: catalogue includes real vanilla blocks");
+  const narrowed = [...VANILLA_BLOCKS].filter((id) => id !== "minecraft:stone");
+  setKnownBlockList(narrowed);
+  const stoneGrid = new StructureGrid(1, 1, 1);
+  stoneGrid.set(0, 0, 0, "minecraft:stone");
+  const missingStone = validateStructure(stoneGrid, { locale: "en", config: toResolvedConfig(DEFAULT_OVERRIDES) });
+  assert.ok(
+    missingStone.warnings.some((f) => f.code === "block-unknown"),
+    "a block dropped from the list should warn again",
+  );
+  setKnownBlockList(VANILLA_BLOCKS);
+});
 
 test("default overrides follow the recommended preset", () => {
   for (const rule of RULES) {

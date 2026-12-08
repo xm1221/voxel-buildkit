@@ -15,18 +15,21 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { blockColor, isInvisible, type StructureGrid } from "@voxel-buildkit/core";
 import {
   buildGeometry,
+  disposeInstancedMeshResources,
   hiddenFaces,
   hiddenMaskKey,
   instancedGeometryBatchKey,
   materialsFor,
   mergeMultipartGeometries,
+  neighbourSolidForFaceCull,
   needsFallbackBox,
   requestTexture,
   resolveModels,
   setTextureLoader,
   type GeometryTable,
 } from "./geometry";
-import { isFullSolidName } from "@voxel-buildkit/core";
+
+export { defaultSliceLayerY, disposeInstancedMeshResources, neighbourSolidForFaceCull } from "./geometry";
 
 export type CameraPreset = "iso" | "top" | "front";
 
@@ -133,13 +136,7 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
   function disposeInstanceMeshes() {
     for (const mesh of meshes) {
       root.remove(mesh);
-      mesh.dispose();
-      // materialsFor() builds a fresh material set on every rebuild, and every
-      // texture arrival triggers a rebuild, so skipping this leaked one full set of
-      // materials per texture. The `map` inside them is the shared, cached texture
-      // and must NOT be disposed here.
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const material of mats) material.dispose();
+      disposeInstancedMeshResources(mesh);
     }
     meshes = [];
     instanceLookup.clear();
@@ -188,12 +185,9 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
           // A neighbour that the cut plane has hidden is air as far as the visible
           // scene is concerned. Without this the faces on the cut surface were culled
           // against blocks nobody could see, and the slice rendered hollow.
-          const hidden = hiddenFaces((dx, dy, dz) => {
-            const ny = pos[1] + dy;
-            if (!isVisibleY(ny)) return false;
-            const neighbour = currentGrid.nameAt(pos[0] + dx, ny, pos[2] + dz);
-            return isFullSolidName(neighbour);
-          });
+          const hidden = hiddenFaces((dx, dy, dz) =>
+            neighbourSolidForFaceCull(currentGrid, pos, cutY, sliceOnly, dx, dy, dz),
+          );
           const maskKey = hiddenMaskKey(hidden);
           const parts: Array<{ geometry: THREE.BufferGeometry; groupTextures: string[] }> = [];
           for (const model of models) {
@@ -252,6 +246,9 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
       bucket.matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.instanceMatrix.needsUpdate = true;
       mesh.name = name;
+      if (materials.some((material) => (material as THREE.MeshLambertMaterial).transparent)) {
+        mesh.renderOrder = 1;
+      }
       // InstancedMesh derives its bounding volume from the *geometry*, which is
       // centred on the origin, not from where the instances actually sit. A
       // structure whose blocks are all away from the origin would therefore be
@@ -667,6 +664,7 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
     geometries: renderer.info.memory.geometries,
     textures: renderer.info.memory.textures,
     programs: renderer.info.programs?.length ?? 0,
+    materials: (renderer.info.memory as { materials?: number }).materials ?? null,
   });
 
   return {

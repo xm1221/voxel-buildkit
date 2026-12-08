@@ -12,7 +12,7 @@
  */
 
 import * as THREE from "three";
-import { BLOCK_COLORS, blockColor } from "@voxel-buildkit/core";
+import { BLOCK_COLORS, blockColor, isFullSolidName, type StructureGrid } from "@voxel-buildkit/core";
 
 // ── table shapes (mirror scripts/derive-geometry.mjs) ───────────────────────
 
@@ -276,6 +276,40 @@ function geometryKey(modelIndex: number, rotationX: number, rotationY: number, u
  * face can never be seen. Dropping them is the difference between drawing six
  * quads per block and drawing ~2 for a solid wall.
  */
+/** Whether a neighbour counts as solid for culling, respecting cutY / slice-only visibility. */
+export function neighbourSolidForFaceCull(
+  grid: StructureGrid,
+  pos: [number, number, number],
+  cutY: number | null,
+  sliceOnly: number | null,
+  dx: number,
+  dy: number,
+  dz: number,
+): boolean {
+  const isVisibleY = (y: number): boolean => {
+    if (sliceOnly !== null) return y === sliceOnly;
+    if (cutY !== null) return y <= cutY;
+    return true;
+  };
+  const ny = pos[1] + dy;
+  if (!isVisibleY(ny)) return false;
+  const neighbour = grid.nameAt(pos[0] + dx, ny, pos[2] + dz);
+  return isFullSolidName(neighbour);
+}
+
+/** Layer index when slice-only is enabled but the cut slider is still at "all". */
+export function defaultSliceLayerY(grid: StructureGrid): number {
+  const maxY = grid.sy - 1;
+  return Math.max(0, Math.floor(maxY / 2));
+}
+
+/** Dispose an instanced mesh and its materials; shared texture maps must stay alive. */
+export function disposeInstancedMeshResources(mesh: THREE.InstancedMesh): void {
+  mesh.dispose();
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  for (const material of mats) material.dispose();
+}
+
 export function hiddenFaces(isOpaque: (dx: number, dy: number, dz: number) => boolean): Set<number> {
   const hidden = new Set<number>();
   const DELTA: Array<[number, number, number]> = [

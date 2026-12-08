@@ -11,7 +11,13 @@ import {
   validateStructure,
   type Finding,
 } from "@voxel-buildkit/core";
-import { createRenderer, type CameraPreset, type PickedBlock, type RendererHandle } from "./renderer";
+import {
+  createRenderer,
+  defaultSliceLayerY,
+  type CameraPreset,
+  type PickedBlock,
+  type RendererHandle,
+} from "./renderer";
 import type { GeometryTable } from "./geometry";
 import { chooseLocale, htmlLang, LOCALE_STORAGE_KEY, prettyBlock, ruleLabel, t, type Locale } from "./i18n";
 import {
@@ -21,6 +27,7 @@ import {
   exportConfig,
   groupRules,
   importConfig,
+  ensureVanillaBlockCatalog,
   readOverrides,
   toResolvedConfig,
   writeOverrides,
@@ -71,8 +78,20 @@ export function App() {
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<RendererHandle | null>(null);
+  const perfTimerRef = useRef<number | null>(null);
+  const lastTextureBaseRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const configInputRef = useRef<HTMLInputElement>(null);
+
+  const applyViewportToRenderer = (handle: RendererHandle) => {
+    handle.setWireframe(wireframe);
+    if (!loaded) return;
+    if (sliceOnly) {
+      handle.setSliceOnly(cutY ?? defaultSliceLayerY(loaded.grid));
+    } else {
+      handle.setCutY(cutY);
+    }
+  };
 
   // ── boot: locale + rules + texture probe ──────────────────────────────────
   useEffect(() => {
@@ -165,7 +184,34 @@ export function App() {
 
   // ── renderer lifecycle ────────────────────────────────────────────────────
   useEffect(() => {
-    if (!loaded || !canvasRef.current) return;
+    if (!loaded || !canvasRef.current) {
+      if (perfTimerRef.current !== null) {
+        window.clearInterval(perfTimerRef.current);
+        perfTimerRef.current = null;
+      }
+      rendererRef.current?.dispose();
+      rendererRef.current = null;
+      lastTextureBaseRef.current = null;
+      return;
+    }
+
+    const textureChanged = rendererRef.current !== null && lastTextureBaseRef.current !== textureBase;
+    if (rendererRef.current && !textureChanged) {
+      rendererRef.current.setGrid(loaded.grid);
+      applyViewportToRenderer(rendererRef.current);
+      rendererRef.current.setGeometryTable(geometry);
+      return;
+    }
+
+    if (rendererRef.current) {
+      if (perfTimerRef.current !== null) {
+        window.clearInterval(perfTimerRef.current);
+        perfTimerRef.current = null;
+      }
+      rendererRef.current.dispose();
+      rendererRef.current = null;
+    }
+
     const handle = createRenderer(canvasRef.current, loaded.grid, {
       textureBase,
       onPick: (block) => setPicked(block),
@@ -173,9 +219,16 @@ export function App() {
       onCutChange: (y) => setCutY(y),
     });
     rendererRef.current = handle;
-    const timer = window.setInterval(() => setPerf(handle.stats()), 600);
+    lastTextureBaseRef.current = textureBase;
+    handle.setGeometryTable(geometry);
+    applyViewportToRenderer(handle);
+    perfTimerRef.current = window.setInterval(() => setPerf(handle.stats()), 600);
+
     return () => {
-      window.clearInterval(timer);
+      if (perfTimerRef.current !== null) {
+        window.clearInterval(perfTimerRef.current);
+        perfTimerRef.current = null;
+      }
       handle.dispose();
       rendererRef.current = null;
     };
@@ -187,16 +240,10 @@ export function App() {
   }, [geometry, loaded]);
 
   useEffect(() => {
-    if (sliceOnly) {
-      rendererRef.current?.setSliceOnly(cutY);
-    } else {
-      rendererRef.current?.setCutY(cutY);
-    }
-  }, [cutY, sliceOnly]);
+    if (!rendererRef.current || !loaded) return;
+    applyViewportToRenderer(rendererRef.current);
+  }, [cutY, sliceOnly, wireframe, loaded]);
 
-  useEffect(() => {
-    rendererRef.current?.setWireframe(wireframe);
-  }, [wireframe]);
 
   // Selecting an issue moves the camera AND opens the inspector for that block,
   // so clicking "door is missing its other half" tells you which door, with its
@@ -217,10 +264,11 @@ export function App() {
 
   // ── validation ────────────────────────────────────────────────────────────
   const config = useMemo(() => toResolvedConfig(overrides), [overrides]);
-  const report = useMemo(
-    () => (loaded ? validateStructure(loaded.grid, { locale, config }) : null),
-    [loaded, locale, config],
-  );
+  const report = useMemo(() => {
+    if (!loaded) return null;
+    ensureVanillaBlockCatalog();
+    return validateStructure(loaded.grid, { locale, config });
+  }, [loaded, locale, config]);
 
   const stats = loaded?.grid.summary();
   const disabledCount = countDisabled(overrides);
@@ -287,7 +335,8 @@ export function App() {
     });
     setUndoStack((stack) => [...stack, snapshot]);
     setFixLog(result.changes.map((c) => ({ code: c.code, pos: c.pos, description: c.description })));
-    setLoaded({ ...loaded, grid: loaded.grid });
+    setLoaded({ ...loaded });
+    rendererRef.current?.setGrid(loaded.grid);
     setSelected(null);
   }
 
@@ -297,6 +346,7 @@ export function App() {
     setUndoStack((stack) => stack.slice(0, -1));
     setFixLog(null);
     setLoaded({ ...loaded, grid: previous });
+    rendererRef.current?.setGrid(previous);
     setSelected(null);
   }
 
@@ -468,7 +518,17 @@ export function App() {
                   <b>{cutY === null ? t(locale, "cutAll") : `y ≤ ${cutY}`}</b>
                 </label>
                 <label className="slice-toggle" title={t(locale, "sliceHint")}>
-                  <input type="checkbox" checked={sliceOnly} onChange={(event) => setSliceOnly(event.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={sliceOnly}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      if (checked && cutY === null && loaded) {
+                        setCutY(defaultSliceLayerY(loaded.grid));
+                      }
+                      setSliceOnly(checked);
+                    }}
+                  />
                   <span>{t(locale, "sliceMode")}</span>
                 </label>
                 <button className="ghost small" onClick={() => rendererRef.current?.resetCamera()}>
