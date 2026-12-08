@@ -62,7 +62,7 @@ Rule options:
   --preset <name>       strict | recommended | lenient
   --skip <codes>        comma-separated rule codes to switch off
   --severity <c=level>  repeatable override, e.g. --severity chest-facing-blocked=warn
-  --no-validate         skip validation entirely (exit 0; output is marked unvalidated)
+  --no-validate         skip validation (validate only; fix rejects this — repairs need findings)
 
 Options:
   --json        machine-readable output on stdout
@@ -444,6 +444,22 @@ async function cmdFix(args: Args): Promise<number> {
   const out = args.flags.get("-o") ?? args.flags.get("--out");
   if (!input) throw new UsageError("fix needs an input file");
   if (typeof out !== "string") throw new UsageError("fix needs -o <out.nbt>");
+  if (args.flags.has("--no-validate")) {
+    const message =
+      "fix cannot run with --no-validate: repairs are driven by validation findings; run validate --no-validate to copy without fixing";
+    if (args.flags.has("--json")) {
+      process.stdout.write(
+        JSON.stringify(
+          { ok: false, error: { code: "fix-needs-validation", message, hint: "Omit --no-validate, or use validate --no-validate instead." } },
+          null,
+          2,
+        ) + "\n",
+      );
+    } else {
+      process.stderr.write(`${red("error")} ${message}\n`);
+    }
+    return EXIT_USAGE;
+  }
 
   const { grid } = readGrid(input);
   const { config, skipValidation } = buildConfig(args);

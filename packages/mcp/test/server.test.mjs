@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { decodeNbt, encodeNbt } from "@voxel-buildkit/core";
 import { startServer } from "./client.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -269,6 +272,57 @@ test("MCP: nbt_fix does not repair rules the caller disabled", async () => {
     );
     assert.ok(result.json.changes.some((c) => c.code === "door-unpaired"), "enabled rules must still be repaired");
     assert.ok(result.json.disabledRules.includes("chest-facing-blocked"));
+  } finally {
+    server.close();
+  }
+});
+
+test("MCP: nbt_fix rejects noValidate", async () => {
+  const server = startServer();
+  try {
+    await server.initialize();
+    const result = await server.callTool("nbt_fix", {
+      input: resolve(repo, "examples/samples/broken_room.nbt"),
+      output: resolve(repo, ".tmp/mcp-fix-noval.nbt"),
+      noValidate: true,
+    });
+    assert.equal(result.isError, true);
+    assert.equal(result.json.error.code, "fix-needs-validation");
+  } finally {
+    server.close();
+  }
+});
+
+test("MCP: nbt_info reports real NBT compression", async () => {
+  const server = startServer();
+  try {
+    await server.initialize();
+    const dir = mkdtempSync(join(tmpdir(), "vb-nbt-comp-"));
+    const sample = resolve(repo, "examples/samples/clean_tower.nbt");
+    const { root } = decodeNbt(new Uint8Array(readFileSync(sample)));
+    const nonePath = join(dir, "plain.nbt");
+    const zlibPath = join(dir, "zlib.nbt");
+    writeFileSync(nonePath, encodeNbt(root, { compression: "none" }));
+    writeFileSync(zlibPath, encodeNbt(root, { compression: "zlib" }));
+
+    const none = await server.callTool("nbt_info", { path: nonePath });
+    const zlib = await server.callTool("nbt_info", { path: zlibPath });
+    assert.equal(none.json.compression, "none");
+    assert.equal(zlib.json.compression, "zlib");
+  } finally {
+    server.close();
+  }
+});
+
+test("MCP: worldgen_lint returns structured error for bad JSON", async () => {
+  const server = startServer();
+  try {
+    await server.initialize();
+    const dir = mkdtempSync(join(tmpdir(), "vb-wg-bad-"));
+    writeFileSync(join(dir, "broken.json"), "{not json");
+    const result = await server.callTool("worldgen_lint", { dir, locale: "en" });
+    assert.equal(result.isError, true);
+    assert.equal(result.json.error.code, "json-parse-failed");
   } finally {
     server.close();
   }

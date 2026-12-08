@@ -20,7 +20,10 @@
     "shoot": "node scripts/shoot-panel.mjs",
     "make-samples": "node scripts/make-samples.mjs",
     "fetch-geometry": "node scripts/derive-geometry.mjs",
-    "survey-geometry": "node scripts/survey-geometry.mjs"
+    "survey-geometry": "node scripts/survey-geometry.mjs",
+    "bench": "node scripts/bench.mjs",
+    "bench:raw": "node scripts/bench-raw.mjs",
+    "verify-geometry-textures": "node scripts/verify-geometry-textures.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.57.0",

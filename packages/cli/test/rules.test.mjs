@@ -196,3 +196,16 @@ test("CLI: fix refuses to repair disabled rules and reports what it did", () => 
   );
   assert.ok(json.changes.some((c) => c.code === "door-unpaired"), "enabled rules must still be repaired");
 });
+
+test("CLI: fix rejects --no-validate with exit 2", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vb-fix-noval-"));
+  const out = join(dir, "out.nbt");
+  const plain = run(["fix", BROKEN, "-o", out, "--no-validate"]);
+  assert.equal(plain.code, 2, "fix --no-validate must exit 2 (usage error)");
+  assert.match(plain.stderr, /fix cannot run with --no-validate/);
+
+  const { json, code } = runJson(["fix", BROKEN, "-o", out, "--no-validate"]);
+  assert.equal(code, 2);
+  assert.equal(json.ok, false);
+  assert.equal(json.error.code, "fix-needs-validation");
+});

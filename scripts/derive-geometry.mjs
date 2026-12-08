@@ -23,6 +23,7 @@
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chestBlockStates, chestModels } from "./geometry/chests.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REG = join(repo, ".cache/vanilla/registry");
@@ -97,10 +98,14 @@ function resolveTextureRef(ref, textures, depth = 0) {
   if (depth > 8) return null;
   if (ref && typeof ref === "object" && typeof ref.sprite === "string") return resolveTextureRef(ref.sprite, textures, depth + 1);
   if (typeof ref !== "string") return null;
-  if (!ref.startsWith("#")) return ref.replace(/^minecraft:/, "").replace(/^block\//, "");
-  const next = textures[ref.slice(1)];
-  if (next === undefined) return null;
-  return resolveTextureRef(next, textures, depth + 1);
+  if (ref.startsWith("#")) {
+    const next = textures[ref.slice(1)];
+    if (next === undefined) return null;
+    return resolveTextureRef(next, textures, depth + 1);
+  }
+  // Some models (e.g. heavy_core) use a bare texture-map key (`"all"`) instead of `#all`.
+  if (textures[ref] !== undefined) return resolveTextureRef(textures[ref], textures, depth + 1);
+  return ref.replace(/^minecraft:/, "").replace(/^block\//, "");
 }
 
 // ── blockstate → models ─────────────────────────────────────────────────────
@@ -284,6 +289,33 @@ function emitModel(key) {
 // ── build the tables ────────────────────────────────────────────────────────
 
 const stateTable = {};
+
+// Hand-written shapes go in first. Their model names come from the same table the
+// registry sweep writes into, so the block entries below can be plain data.
+const handSheets = new Map();
+for (const model of chestModels()) {
+  const id = modelList.length;
+  modelIndex.set(model.name, id);
+  const elements = model.elements.map((element) => {
+    const conv = (v) => (Number(v) - 8) / 16;
+    const faces = FACES.map((faceName) => {
+      const spec = element.faces[faceName];
+      if (!spec) return null;
+      const [texture] = spec;
+      return [texId(texture), spec[1], spec[2], spec[3], spec[4], null, -1, 0];
+    });
+    return [
+      conv(element.from[0]), conv(element.from[1]), conv(element.from[2]),
+      conv(element.to[0]), conv(element.to[1]), conv(element.to[2]),
+      null,
+      faces,
+    ];
+  });
+  modelList[id] = { name: model.name, elements };
+  handSheets.set(model.sheet, id);
+}
+
+const handBlockStates = chestBlockStates((sheet) => handSheets.get(sheet));
 let blocksWithGeometry = 0;
 let blocksEngineRendered = 0;
 let blocksSkipped = 0;
@@ -349,6 +381,20 @@ for (const [blockId, json] of blockstates) {
       blocksEngineRendered++;
     }
   }
+}
+
+// ── hand-written block entries ──────────────────────────────────────────────
+//
+// Applied after the sweep so a real JSON model, if a future version ships one,
+// always wins over the hand-authored approximation.
+let handApplied = 0;
+for (const [blockId, entry] of Object.entries(handBlockStates)) {
+  if (!stateTable[blockId]) {
+    handApplied++;
+    blocksEngineRendered--;
+    blocksWithGeometry++;
+  }
+  stateTable[blockId] = entry;
 }
 
 // ── write ───────────────────────────────────────────────────────────────────

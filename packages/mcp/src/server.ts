@@ -118,14 +118,35 @@ server.registerTool(
     },
   },
   async ({ path }) => {
-    const loaded = loadGrid(path);
-    if ("error" in loaded) return errorResult(loaded.error);
-    const grid = loaded.grid;
+    const absolute = resolve(path);
+    if (!existsSync(absolute)) {
+      return errorResult({ code: "file-not-found", message: `no such file: ${absolute}`, hint: "Pass an absolute path or a path relative to the server's cwd." });
+    }
+    let grid: StructureGrid;
+    let compression: string;
+    try {
+      const bytes = new Uint8Array(readFileSync(absolute));
+      const parsed = StructureGrid.fromNbtFile(bytes);
+      grid = parsed.grid;
+      compression = parsed.file.compression;
+    } catch (error) {
+      if (error instanceof NotNbtError) {
+        return errorResult({
+          code: error.hint,
+          message: error.message,
+          hint:
+            error.hint === "snbt-or-json-text"
+              ? "This is text (SNBT/JSON), not binary NBT. Re-export from a structure block."
+              : "Confirm this is a .nbt exported by a Minecraft structure block.",
+        });
+      }
+      return errorResult({ code: "decode-failed", message: (error as Error).message, hint: "The file could not be parsed as NBT." });
+    }
     const s = grid.summary();
     return json({
       ok: true,
-      path: resolve(path),
-      compression: "gzip",
+      path: absolute,
+      compression,
       size: s.size,
       volume: s.volume,
       dataVersion: s.dataVersion,
@@ -253,6 +274,15 @@ server.registerTool(
     },
   },
   async ({ input, output, locale, autoFinish, rules, preset, skip, noValidate }) => {
+    if (noValidate) {
+      return errorResult({
+        code: "fix-needs-validation",
+        message:
+          "nbt_fix cannot skip validation: repairs are driven by validation findings; use nbt_validate with noValidate to inspect without fixing",
+        hint: "Omit noValidate on nbt_fix.",
+      });
+    }
+
     const loaded = loadGrid(input);
     if ("error" in loaded) return errorResult(loaded.error);
 
@@ -393,10 +423,21 @@ server.registerTool(
       return errorResult({ code: "no-json", message: `no .json under ${root}`, hint: "Point at a data-pack worldgen folder." });
     }
 
-    const files: WorldgenFile[] = paths.map((p) => {
-      const data = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-      return { name: relative(root, p) || basename(p), kind: classifyWorldgen(p, data), json: data };
-    });
+    const files: WorldgenFile[] = [];
+    for (const p of paths) {
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+      } catch (error) {
+        const rel = relative(root, p) || basename(p);
+        return errorResult({
+          code: "json-parse-failed",
+          message: `invalid JSON in ${rel}: ${(error as Error).message}`,
+          hint: "Fix the file or remove it from the worldgen directory before linting.",
+        });
+      }
+      files.push({ name: relative(root, p) || basename(p), kind: classifyWorldgen(p, data), json: data });
+    }
 
     const findings = lintWorldgen(files, { locale: locale ?? "zh" });
     const errors = findings.filter((f) => f.severity === "error");

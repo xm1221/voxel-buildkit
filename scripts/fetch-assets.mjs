@@ -15,7 +15,29 @@ import { join, dirname, resolve } from "node:path";
 import { resolveSources, describeSources, rewriteToMirror } from "./lib/sources.mjs";
 import { extractRemoteZip, ensureArchiveOnDisk, resolveFetchMode } from "./lib/remote-zip.mjs";
 
-const WANTED_PREFIXES = ["assets/minecraft/textures/block/", "assets/minecraft/textures/colormap/"];
+/**
+ * Which textures the panel needs.
+ *
+ * `block/` covers the JSON-model chain. `entity/chest/` is here because chests have
+ * no JSON geometry at all — the game draws them in code — so the renderer builds
+ * their shape by hand and paints it with these sheets. Without them a chest falls
+ * back to a flat coloured cube, which defeats `chest-facing-blocked`: a rule about
+ * which way the latch points is useless if you cannot see a latch.
+ */
+const WANTED_PREFIXES = [
+  "assets/minecraft/textures/block/",
+  "assets/minecraft/textures/colormap/",
+  "assets/minecraft/textures/entity/chest/",
+];
+
+/**
+ * Chest sheets the renderer actually has geometry for.
+ *
+ * The `_left` / `_right` doubles need the double-chest layout, which this build
+ * does not draw; they are listed so a future double-chest implementation has the
+ * art already fetched, but nothing reads them yet.
+ */
+const CHEST_SHEETS = new Set(["normal", "trapped", "ender"]);
 
 /** The public directory the web build copies from. */
 const TARGET_ROOT = resolve(process.cwd(), "apps/web/public/vanilla");
@@ -89,16 +111,19 @@ async function main() {
     try {
       const marker = JSON.parse(readFileSync(markerPath, "utf8"));
       const blocksDir = join(versionDir, "block");
-      if (marker.version === sources.version && existsSync(blocksDir)) {
-        const count = readFileSync(markerPath, "utf8") ? marker.count : 0;
+      // A marker written before the chest sheets were part of the fetch would skip
+      // the download and leave the panel without them, so the skip also checks that
+      // every sheet this renderer needs is actually on disk.
+      const chestOk = [...CHEST_SHEETS].every((name) => existsSync(join(versionDir, "entity/chest", `${name}.png`)));
+      if (marker.version === sources.version && existsSync(blocksDir) && chestOk) {
         process.stdout.write(
           `assets: already present (${marker.version}, ${marker.blockFiles} block PNGs) — skipping\n` +
             `  ${versionDir}\n` +
             `  pass --force to re-download\n`,
         );
-        void count;
         return 0;
       }
+      if (!chestOk) log("assets: chest sheets missing, re-fetching");
     } catch {
       log("assets: marker unreadable, re-fetching");
     }
@@ -153,6 +178,7 @@ async function main() {
 
   let blockFiles = 0;
   let colormapFiles = 0;
+  let entityFiles = 0;
   let totalBytes = 0;
 
   await extractRemoteZip(
@@ -167,6 +193,7 @@ async function main() {
       writeFileSync(out, data);
       totalBytes += data.length;
       if (relative.startsWith("block/")) blockFiles++;
+      else if (relative.startsWith("entity/chest/")) entityFiles++;
       else colormapFiles++;
     },
     {
@@ -178,6 +205,12 @@ async function main() {
   );
 
   if (!blockFiles) throw new Error("downloaded zero block textures — refusing to write a marker");
+  // The chest sheets are load-bearing for the panel, not decoration: without them
+  // the chest renders as a plain box and the latch rule has nothing to point at.
+  const missingChest = [...CHEST_SHEETS].filter((name) => !existsSync(join(versionDir, "entity/chest", `${name}.png`)));
+  if (missingChest.length) {
+    throw new Error(`chest textures missing from the jar: ${missingChest.join(", ")}`);
+  }
 
   writeFileSync(
     markerPath,
@@ -186,6 +219,7 @@ async function main() {
         version: sources.version,
         blockFiles,
         colormapFiles,
+        entityFiles,
         bytes: totalBytes,
         fetchedAt: new Date().toISOString(),
         manifestUrl: sources.manifestUrl,
@@ -201,7 +235,7 @@ async function main() {
   );
 
   process.stdout.write(
-    `assets: wrote ${blockFiles} block + ${colormapFiles} colormap PNGs ` +
+    `assets: wrote ${blockFiles} block + ${colormapFiles} colormap + ${entityFiles} entity PNGs ` +
       `(${(totalBytes / 1048576).toFixed(2)} MB) to apps/web/public/vanilla/${sources.version}/\n`,
   );
   return 0;
