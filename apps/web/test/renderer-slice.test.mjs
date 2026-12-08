@@ -39,6 +39,15 @@ test("#6 alphaModeFor classifies cutout vs translucent textures", () => {
   assert.equal(alphaModeFor("glass"), "translucent");
   assert.equal(alphaModeFor("tinted_glass"), "translucent");
   assert.equal(alphaModeFor("stone"), "opaque");
+  assert.equal(alphaModeFor("grass_block_top"), "opaque");
+  assert.equal(alphaModeFor("grass_block_side"), "opaque");
+  assert.equal(alphaModeFor("grass_block_side_overlay"), "cutout");
+  assert.equal(alphaModeFor("moss_block"), "opaque");
+  assert.equal(alphaModeFor("snow"), "opaque");
+  assert.equal(alphaModeFor("redstone_block"), "opaque");
+  assert.equal(alphaModeFor("redstone_lamp"), "opaque");
+  assert.equal(alphaModeFor("amethyst_block"), "opaque");
+  assert.equal(alphaModeFor("amethyst_cluster"), "cutout");
 });
 
 test("#6 materialsFor applies alphaTest for cutouts and blending for glass", () => {

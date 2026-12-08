@@ -135,11 +135,11 @@ export function chestModel(name, sheet) {
 /**
  * Rotation that puts the latch on the requested side.
  *
- * The canonical model faces north; these are the y rotations that carry −Z onto
- * each direction, using the renderer's convention (x' = x·cos + z·sin,
- * z' = −x·sin + z·cos).
+ * The canonical model faces north; these are the vanilla clockwise y rotations
+ * that carry −Z onto each direction (x' = x·cos − z·sin, z' = x·sin + z·cos):
+ * y=90 turns north into east (+X), y=270 turns north into west (−X).
  */
-export const FACING_ROTATION = { north: 0, east: 270, south: 180, west: 90 };
+export const FACING_ROTATION = { north: 0, east: 90, south: 180, west: 270 };
 
 /**
  * Every chest-family block, and which sheet it paints with.

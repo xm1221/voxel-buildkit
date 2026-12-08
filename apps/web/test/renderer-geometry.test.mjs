@@ -13,6 +13,7 @@ import {
   mergeMultipartGeometries,
   rotateDirection,
   buildGeometry,
+  textureUrl,
 } from "../dist-test/geometry.js";
 
 /**
@@ -361,5 +362,42 @@ if (!existsSync(tablePath)) {
     for (const block of ["minecraft:white_banner", "minecraft:shulker_box", "minecraft:player_head"]) {
       assert.equal(table.blocks[block], undefined, `${block} should still have no geometry`);
     }
+  });
+
+  test("chests use clockwise y rotation matching vanilla (east=90, west=270)", () => {
+    const variants = table.blocks["minecraft:chest"]?.v;
+    assert.ok(variants, "chest variants must exist");
+    assert.equal(variants["facing=north"][0].y ?? 0, 0);
+    assert.equal(variants["facing=east"][0].y, 90);
+    assert.equal(variants["facing=south"][0].y, 180);
+    assert.equal(variants["facing=west"][0].y, 270);
+  });
+
+  test("textureUrl resolves entity/* without /block/ prefix", () => {
+    assert.equal(textureUrl("/vanilla/26.3", "stone"), "/vanilla/26.3/block/stone.png");
+    assert.equal(textureUrl("/vanilla/26.3", "entity/chest/normal"), "/vanilla/26.3/entity/chest/normal.png");
+  });
+
+  test("side-face north UV is not horizontally mirrored (top-left at +X gets u=0)", () => {
+    const built = buildGeometry(table, FURNACE_MODEL, 0, 0, false, new Set());
+    const pos = built.geometry.getAttribute("position");
+    const uv = built.geometry.getAttribute("uv");
+    const norm = built.geometry.getAttribute("normal");
+    let foundTopLeft = false;
+    let foundBottomRight = false;
+    for (let i = 0; i < pos.count; i++) {
+      if (norm.getZ(i) > -0.5) continue;
+      // Viewed from outside the north face (-Z looking toward +Z), +X is left and -X is right.
+      if (pos.getX(i) > 0 && pos.getY(i) > 0) {
+        assert.ok(Math.abs(uv.getX(i) - 0) < 1e-6 && Math.abs(uv.getY(i) - 1) < 1e-6, `top-left UV expected (0,1), got (${uv.getX(i)},${uv.getY(i)})`);
+        foundTopLeft = true;
+      }
+      if (pos.getX(i) < 0 && pos.getY(i) < 0) {
+        assert.ok(Math.abs(uv.getX(i) - 1) < 1e-6 && Math.abs(uv.getY(i) - 0) < 1e-6, `bottom-right UV expected (1,0), got (${uv.getX(i)},${uv.getY(i)})`);
+        foundBottomRight = true;
+      }
+    }
+    assert.ok(foundTopLeft && foundBottomRight, "expected north face corners");
+    built.geometry.dispose();
   });
 }
