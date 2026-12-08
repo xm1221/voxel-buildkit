@@ -93,10 +93,15 @@ function whenMatches(when: Record<string, unknown> | null, props: Record<string,
   if (Array.isArray(and)) return and.every((w) => whenMatches(w as Record<string, unknown>, props));
   for (const [key, want] of Object.entries(when)) {
     if (key === "OR" || key === "AND") continue;
-    const have = props[key];
+    const have = String(props[key] ?? "false");
     if (Array.isArray(want)) {
-      if (!want.map(String).includes(String(have))) return false;
-    } else if (String(have ?? "false") !== String(want)) {
+      if (!want.map(String).includes(have)) return false;
+    } else if (typeof want === "string" && want.includes("|")) {
+      // Vanilla spells a multi-value condition as a pipe-separated STRING:
+      // `"north": "low|tall"` matches either state. Comparing it as one exact string
+      // never matched, so those wall connection segments were dropped entirely.
+      if (!want.split("|").includes(have)) return false;
+    } else if (have !== String(want)) {
       return false;
     }
   }
@@ -152,7 +157,11 @@ export function resolveModels(
 
   const out: Array<{ m: number; x?: number; y?: number; u?: number }> = [];
   for (const part of entry.p) {
-    if (whenMatches(part.w, props)) out.push(...part.a);
+    if (!whenMatches(part.w, props)) continue;
+    // A multipart `apply` can be an array of weighted alternates just like a
+    // variant can. Emitting all of them stacks coincident geometry and z-fights,
+    // so take one — the same rule the variants branch already applies.
+    out.push(...part.a.slice(0, 1));
   }
   return out;
 }
@@ -239,7 +248,23 @@ export function buildGeometry(
     for (let faceIdx = 0; faceIdx < FACE_ORDER.length; faceIdx++) {
       const face = faces[faceIdx];
       if (!face) continue;
-      if (skipFaces?.has(faceIdx)) continue;
+
+      // Culling used to test `skipFaces.has(faceIdx)` — the model-LOCAL face index
+      // against a WORLD-space neighbour set — and it threw away the fifth element of
+      // the face tuple, which is `cullface`. Both were wrong:
+      //
+      //   * `cullface` is the only thing that may hide a face. A face with
+      //     `cullface: null` (stair inner steps, fence posts, slab inner faces) is
+      //     visible from outside the block's own box and must never be culled.
+      //   * `cullface` is written in the model's local frame, so it has to be
+      //     rotated by the blockstate's x/y before being compared with a neighbour.
+      const cullface = face[5];
+      if (cullface) {
+        const worldDir = rotateDirection(cullface, rotationX, rotationY);
+        const worldIdx = (FACE_ORDER as readonly string[]).indexOf(worldDir);
+        if (worldIdx !== -1 && skipFaces?.has(worldIdx)) continue;
+      }
+
       const [texId, u0, v0, u1, v1, , tintIndex, faceRotation] = face;
       const faceName = FACE_ORDER[faceIdx];
       const spec = FACE_CORNERS[faceName];
@@ -283,8 +308,8 @@ export function buildGeometry(
             dy = ny;
             dz = nz;
           } else if (rotation.axis === "y") {
-            const nx = dx * cos + dz * sin;
-            const nz = -dx * sin + dz * cos;
+            const nx = dx * cos - dz * sin;
+            const nz = dx * sin + dz * cos;
             dx = nx;
             dz = nz;
           } else {
@@ -315,8 +340,13 @@ export function buildGeometry(
         if (rotY !== 0) {
           const cos = Math.cos(rotY);
           const sin = Math.sin(rotY);
-          const nx = x * cos + z * sin;
-          const nz = -x * sin + z * cos;
+          // Vanilla's `y` is CLOCKWISE seen from above: at y=90 the model's north
+          // face (0,0,-1) must land on east (+1,0,0). The old signs produced west,
+          // which turned every directional block the wrong way round — verified
+          // against the registry, where `furnace[facing=east]` uses y=90 and the
+          // oven mouth is the model's north face.
+          const nx = x * cos - z * sin;
+          const nz = x * sin + z * cos;
           x = nx;
           z = nz;
         }
@@ -376,6 +406,53 @@ function rotateUV(uv: Array<[number, number]>, degrees: number): Array<[number, 
   if (turns === 90) return [b, c, d, a];
   if (turns === 180) return [c, d, a, b];
   return [d, a, b, c];
+}
+
+/**
+ * Rotate a face direction through a blockstate's x/y rotation.
+ *
+ * `cullface` is authored in the model's local frame; a neighbour can only hide that
+ * face once the direction has been carried into the frame the grid lives in. A
+ * furnace rotated to face east must cull against its EASTERN neighbour, not its
+ * northern one.
+ *
+ * Signs and order match the vertex transform below; if these ever disagree, blocks
+ * cull against a side they do not actually touch.
+ */
+export function rotateDirection(direction: string, rotationX: number, rotationY: number): string {
+  const vectors: Record<string, [number, number, number]> = {
+    down: [0, -1, 0],
+    up: [0, 1, 0],
+    north: [0, 0, -1],
+    south: [0, 0, 1],
+    west: [-1, 0, 0],
+    east: [1, 0, 0],
+  };
+  const v = vectors[direction];
+  if (!v) return direction;
+
+  let [x, y, z] = v;
+  if (rotationX) {
+    const rx = (rotationX * Math.PI) / 180;
+    const ny = y * Math.cos(rx) - z * Math.sin(rx);
+    const nz = y * Math.sin(rx) + z * Math.cos(rx);
+    y = ny;
+    z = nz;
+  }
+  if (rotationY) {
+    const ry = (rotationY * Math.PI) / 180;
+    // Clockwise viewed from above: north(0,0,-1) at y=90 becomes east(+1,0,0).
+    const nx = x * Math.cos(ry) - z * Math.sin(ry);
+    const nz = x * Math.sin(ry) + z * Math.cos(ry);
+    x = nx;
+    z = nz;
+  }
+
+  const rounded: [number, number, number] = [Math.round(x), Math.round(y), Math.round(z)];
+  for (const [name, vec] of Object.entries(vectors)) {
+    if (vec[0] === rounded[0] && vec[1] === rounded[1] && vec[2] === rounded[2]) return name;
+  }
+  return direction;
 }
 
 function computeNormal(a: [number, number, number], b: [number, number, number], c: [number, number, number]): [number, number, number] {
@@ -441,6 +518,34 @@ export function hasTexture(textureName: string): boolean {
  * asynchronously: a material captured before its texture loads would keep a null
  * map forever and the whole panel would render flat colours.
  */
+/**
+ * How a texture's alpha channel should be treated.
+ *
+ * `MeshLambertMaterial` ignores alpha unless told otherwise, so every cutout —
+ * leaves, flowers, glass, doors, iron bars, torches — rendered its transparent
+ * texels as opaque black. The two cases are genuinely different:
+ *
+ *   cutout      — fully opaque or fully transparent per texel. Discard below the
+ *                 threshold, but keep writing depth so leaves still occlude.
+ *   translucent — real partial alpha. Blend, and do NOT write depth, or you cannot
+ *                 see through several layers of glass.
+ *
+ * Both are drawn double-sided: a leaf face, a pane or a torch is a flat sheet, not
+ * a closed box, so back-face culling would erase it from one side.
+ */
+export type AlphaMode = "opaque" | "cutout" | "translucent";
+
+const TRANSLUCENT = /(^|\/)glass(?!_pane$)|stained_glass|(^|\/)ice$|tinted_glass|frosted_ice|(^|\/)water$|slime_block|honey_block/;
+
+const CUTOUT =
+  /leaves|sapling|_door|iron_bars|glass_pane|flower|tulip|dandelion|poppy|orchid|allium|azure_bluet|lily|fern|grass|seagrass|kelp|vine|cobweb|torch|lantern|ladder|rail|chain|candle|stem|bamboo|sugar_cane|sweet_berry|sprouts|wheat|carrot|potato|beetroot|crop|coral|sea_pickle|roots|propagule|sculk_vein|moss|petals|litter|blossom|dripleaf|pitcher|torchflower|mushroom|amethyst|dripstone|repeater|comparator|lever|button|tripwire|hook|redstone|scaffolding|snow|egg|daylight|bell|rod|lightning|spore|cactus|bush|sprout/;
+
+export function alphaModeFor(textureName: string): AlphaMode {
+  if (TRANSLUCENT.test(textureName)) return "translucent";
+  if (CUTOUT.test(textureName)) return "cutout";
+  return "opaque";
+}
+
 export function materialsFor(groupTextures: string[]): THREE.Material[] {
   return groupTextures.map((key) => {
     // Fallback boxes pass `__solid__:<blockName>`; there is no texture for them.
@@ -459,9 +564,16 @@ export function materialsFor(groupTextures: string[]): THREE.Material[] {
     const texture = textureCache.get(textureName) ?? null;
     const color = tintIndex >= 0 ? tintColor(tintIndex, textureName) : texture ? WHITE : fallbackColor(textureName);
 
-    // Tinted faces are multiplied by the tint, so the grayscale texture becomes
-    // green/foliage coloured exactly like the game.
-    return new THREE.MeshLambertMaterial({ map: texture, color, side: THREE.FrontSide });
+    const alpha = alphaModeFor(textureName);
+    return new THREE.MeshLambertMaterial({
+      map: texture,
+      // Tinted faces multiply the grayscale texture by the colormap colour.
+      color,
+      alphaTest: alpha === "cutout" ? 0.5 : 0,
+      transparent: alpha === "translucent",
+      depthWrite: alpha !== "translucent",
+      side: alpha === "opaque" ? THREE.FrontSide : THREE.DoubleSide,
+    });
   });
 }
 

@@ -131,6 +131,12 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
     for (const mesh of meshes) {
       root.remove(mesh);
       mesh.dispose();
+      // materialsFor() builds a fresh material set on every rebuild, and every
+      // texture arrival triggers a rebuild, so skipping this leaked one full set of
+      // materials per texture. The `map` inside them is the shared, cached texture
+      // and must NOT be disposed here.
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const material of mats) material.dispose();
     }
     meshes = [];
     instanceLookup.clear();
@@ -176,8 +182,13 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
           // Skip faces buried against a solid neighbour. The mask becomes part of
           // the batch key, so blocks sharing a model but differing in exposure
           // still batch together (at most 64 masks per model).
+          // A neighbour that the cut plane has hidden is air as far as the visible
+          // scene is concerned. Without this the faces on the cut surface were culled
+          // against blocks nobody could see, and the slice rendered hollow.
           const hidden = hiddenFaces((dx, dy, dz) => {
-            const neighbour = currentGrid.nameAt(pos[0] + dx, pos[1] + dy, pos[2] + dz);
+            const ny = pos[1] + dy;
+            if (!isVisibleY(ny)) return false;
+            const neighbour = currentGrid.nameAt(pos[0] + dx, ny, pos[2] + dz);
             return isFullSolidName(neighbour);
           });
           const maskKey = [...hidden].sort((a, b) => a - b).join("");
@@ -194,10 +205,16 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
             parts.push(built);
           }
           if (parts.length) {
-            // Batch key: model + how exposed the block is. Using the exact mask
-            // would create up to 64 buckets per model; the hidden *count* keeps
-            // batching tight while still separating "mostly buried" from "exposed".
-            key = `g:${models.map((m) => `${m.m}|${m.x ?? 0}|${m.y ?? 0}`).join("+")}|h${hidden.size}`;
+            // The batch key must be the exact hidden-face mask, not a count of it.
+            //
+            // Two blocks with the same model and the same NUMBER of hidden faces but
+            // in different DIRECTIONS were merged into one bucket here, and every
+            // instance then drew the first block's geometry. A plank with its
+            // eastern neighbour solid and a plank with its western neighbour solid
+            // both hid one face, so they shared a bucket and one of them lost a face
+            // that was actually exposed. The mask has at most 64 values per model,
+            // which is a fine bucket count.
+            key = `g:${models.map((m) => `${m.m}|${m.x ?? 0}|${m.y ?? 0}`).join("+")}|h${maskKey}`;
             entry = parts.length === 1 ? parts[0] : mergeParts(parts, key);
           }
         }
@@ -254,7 +271,20 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
     }
   }
 
-  /** Merge multipart model parts so one block is still one instance. */
+  /**
+   * Merge multipart model parts into one geometry, so one block stays one instance.
+   *
+   * The material groups are not optional. `InstancedMesh` is given an ARRAY of
+   * materials here, and three.js only draws a geometry whose group list is non-empty
+   * when the material is an array — with no groups it silently renders nothing.
+   * That is exactly why fences, walls, glass panes, iron bars and redstone used to
+   * be invisible while single-part blocks were fine: only a block that matched two
+   * or more multipart branches ends up on this path.
+   *
+   * Each source part contributes one contiguous index range per texture group, and
+   * `groupTextures` is laid out in the same order, so material index N lines up with
+   * the Nth texture.
+   */
   function mergeParts(parts: Array<{ geometry: THREE.BufferGeometry; groupTextures: string[] }>, key: string) {
     const cached = geometryCache.get(key);
     if (cached) return cached;
@@ -264,7 +294,10 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
     const normals: number[] = [];
     const indices: number[] = [];
     const groupTextures: string[] = [];
+    const groups: Array<{ start: number; count: number; materialIndex: number }> = [];
     let vertexOffset = 0;
+    let indexOffset = 0;
+    let materialIndex = 0;
 
     for (const part of parts) {
       const position = part.geometry.getAttribute("position");
@@ -277,6 +310,21 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
         normals.push(normal.getX(i), normal.getY(i), normal.getZ(i));
       }
       for (let i = 0; i < index.count; i++) indices.push(index.getX(i) + vertexOffset);
+
+      // Mirror the source geometry's own group layout; fall back to one group for
+      // the whole part if it had none.
+      const sourceGroups = part.geometry.groups;
+      if (sourceGroups.length) {
+        for (const group of sourceGroups) {
+          groups.push({ start: indexOffset + group.start, count: group.count, materialIndex });
+          materialIndex++;
+        }
+      } else {
+        groups.push({ start: indexOffset, count: index.count, materialIndex });
+        materialIndex++;
+      }
+
+      indexOffset += index.count;
       vertexOffset += position.count;
       groupTextures.push(...part.groupTextures);
     }
@@ -286,6 +334,7 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
     geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
     geometry.setIndex(indices);
+    for (const group of groups) geometry.addGroup(group.start, group.count, group.materialIndex);
 
     const merged = { geometry, groupTextures };
     geometryCache.set(key, merged);
@@ -613,8 +662,31 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
   animate();
   rebuild();
 
-  // Debug hook: lets an automated test read the real camera/scene state instead
-  // of guessing from pixels. Harmless in production (a plain object on window).
+  /**
+   * Test affordance: place the camera exactly.
+   *
+   * The renderer tests and the documentation screenshots need a specific viewpoint.
+   * Driving that with synthetic pointer drags is not reproducible — damping and the
+   * orbit radius mean two runs never land on the same frame.
+   */
+  (window as unknown as Record<string, unknown>).__voxelSetCamera = (spec: {
+    position: [number, number, number];
+    target: [number, number, number];
+  }) => {
+    camera.position.set(...spec.position);
+    controls.target.set(...spec.target);
+    camera.up.set(0, 1, 0);
+    controls.update();
+  };
+
+  /**
+   * Test hook: the renderer's real state.
+   *
+   * `renderer.info` is the authoritative source for draw calls and GPU memory —
+   * `meshes.length` undercounts calls (three.js issues one per material group) and
+   * says nothing about leaked materials. Harmless in production: a plain function
+   * on window.
+   */
   (window as unknown as Record<string, unknown>).__voxelDebug = () => ({
     camera: camera.position.toArray().map((v) => +v.toFixed(2)),
     target: controls.target.toArray().map((v) => +v.toFixed(2)),
@@ -635,6 +707,11 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
       })(),
     })),
     drawn,
+    drawCalls: renderer.info.render.calls,
+    renderTriangles: renderer.info.render.triangles,
+    geometries: renderer.info.memory.geometries,
+    textures: renderer.info.memory.textures,
+    programs: renderer.info.programs?.length ?? 0,
   });
 
   return {
@@ -681,7 +758,13 @@ export function createRenderer(canvas: HTMLCanvasElement, grid: StructureGrid, o
       geometryTable = table;
       rebuild();
     },
-    stats: () => ({ drawn, drawCalls: meshes.length, triangles: Math.round(triangleCount), fps }),
+    stats: () => ({
+      drawn,
+      // Read the real counter: one draw call per material group, not per mesh.
+      drawCalls: renderer.info.render.calls,
+      triangles: Math.round(triangleCount),
+      fps,
+    }),
     panBy,
     adjustCut,
   };
