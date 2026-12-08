@@ -380,6 +380,35 @@ pnpm -r test
 
 ---
 
+## 方块几何 / Block geometry
+
+方块按原版模型画，不是一律画成立方体。楼梯有台阶，门是薄板，栅栏会和邻居连上，工作台顶面显示的是顶面而不是正面。
+
+```bash
+pnpm fetch-assets      # 从客户端 jar 取 blockstates + models
+pnpm fetch-geometry    # 生成 apps/web/public/geometry/blocks-26.3.json
+```
+
+Minecraft 26.3 实测覆盖率（用 `pnpm survey-geometry` 复现）：
+
+| | |
+| --- | --- |
+| 能解析出几何的方块 | **1192 / 1288**（92.5%） |
+| 非立方几何的方块 | 767 |
+| 用到多张贴图的方块 | 248 |
+| 带逐面旋转的 element | 10,872 |
+| 解析失败 | **0** |
+
+剩下 96 个不是解析失败，是本来就没有 JSON 几何：11 个根本不渲染（空气、水、光源），85 个由游戏引擎绘制（箱子、旗帜、头颅、潜影盒）。这些退回纯色方块。
+
+![方块几何](docs/screenshots/16-uv-witnesses.png)
+
+UV 朝向、tint 规则、性能数字和明确不做的部分见 **[docs/geometry.md](docs/geometry.md)**。
+
+**面板里的操作** —— 拖拽旋转、滚轮缩放、右键平移、点击任意方块看它的坐标和完整 blockstate；WASD 平移、Q/E 调剖面、R 复位、Esc 取消选中；「只看这一层」把当前剖面单独显示；等轴测/顶视/前视三个视角按钮；右上角常驻 FPS、draw call 和三角面数。
+
+![首次打开的操作提示](docs/screenshots/11-tour.png)
+
 ## 已知限制 / Known limitations
 
 - **gzip 容器不逐字节复现**：`decode → encode` 的 gzip 输出与 Mojang 原文件字节不同（Java `Deflater` 与 zlib 对同样输入产出的 deflate 流不同）。解压后的 NBT payload 逐字节一致，这是 1511 个文件实测的结论，也有测试盯着这条限制。
@@ -387,6 +416,10 @@ pnpm -r test
 - **方块实体预算 300 是经验值**，不是硬规则，可以调。
 - **模组方块**：渲染用确定性哈希色；几何校验按原版规则，模组自己的朝向语义可能误报，用 `--skip` 或配置关掉对应规则。
 - **`structure_block` 的 legacy `blockData` 格式**（1.13 以前）不支持。
+- **没有光照和 AO**：只有平行光 + 环境光，墙角不会变暗，纯色大墙面看起来比游戏里平。
+- **动画贴图取第一帧**：水、岩浆、海晶灯、火、传送门都是静止的第一帧。
+- **不渲染方块实体**：箱子、旗帜、头颅、潜影盒在原版里没有 JSON 几何，画成纯色方块。
+- **没有生物群系差异**：所有带 tint 的面统一用平原的 colormap 采样。
 
 ---
 

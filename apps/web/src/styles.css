@@ -966,3 +966,188 @@ button.icon {
     padding: 24px 16px;
   }
 }
+
+/* ── block inspector ─────────────────────────────────────────────────────── */
+
+.inspector {
+  border-color: rgba(79, 140, 255, 0.35);
+  background: rgba(79, 140, 255, 0.07);
+}
+
+.inspector-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.inspector-head strong {
+  font-size: 13px;
+}
+
+.inspector-head .pos {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+.blockid {
+  display: block;
+  font-size: 11px;
+  color: #9fb6dd;
+  margin-bottom: 8px;
+  word-break: break-all;
+}
+
+.props {
+  margin-top: 8px;
+}
+
+.props-label {
+  display: block;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.prop-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.prop {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.prop em {
+  font-style: normal;
+  color: var(--muted);
+}
+
+.prop b {
+  font-weight: 550;
+  color: #cfe0ff;
+}
+
+.prop.issue {
+  border-color: rgba(255, 107, 87, 0.4);
+}
+
+.prop.issue b {
+  color: #ffb1a4;
+}
+
+/* ── viewport chrome ─────────────────────────────────────────────────────── */
+
+.view-presets {
+  display: flex;
+  gap: 4px;
+}
+
+.slice-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.slice-toggle input {
+  accent-color: var(--accent);
+}
+
+.viewport-perf {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  font-size: 11px;
+  color: #6f7a90;
+  background: rgba(22, 24, 30, 0.82);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.warn-chip {
+  margin-left: 7px;
+  color: var(--warn);
+}
+
+.hover-readout {
+  color: #9fb6dd;
+}
+
+/* ── first-run tour ──────────────────────────────────────────────────────── */
+
+.tour-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 8, 12, 0.6);
+  display: grid;
+  place-items: center;
+  z-index: 70;
+}
+
+.tour {
+  width: min(360px, calc(100vw - 40px));
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+
+.tour strong {
+  font-size: 14px;
+}
+
+.tour ul {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #c9d1e0;
+}
+
+.tour kbd {
+  display: inline-block;
+  min-width: 46px;
+  text-align: center;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: ui-monospace, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-right: 6px;
+}
+
+.tour p {
+  margin: 0 0 14px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.tour button {
+  width: 100%;
+  justify-content: center;
+}

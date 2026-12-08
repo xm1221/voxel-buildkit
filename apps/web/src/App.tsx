@@ -10,7 +10,8 @@ import {
   validateStructure,
   type Finding,
 } from "@voxel-buildkit/core";
-import { createRenderer, type RendererHandle } from "./renderer";
+import { createRenderer, type CameraPreset, type PickedBlock, type RendererHandle } from "./renderer";
+import type { GeometryTable } from "./geometry";
 import { chooseLocale, htmlLang, LOCALE_STORAGE_KEY, prettyBlock, ruleLabel, t, type Locale } from "./i18n";
 import {
   countDisabled,
@@ -28,6 +29,9 @@ import "./styles.css";
 
 /** Newest DataVersion this build has been tested against. */
 const MAX_DATA_VERSION = 5023;
+
+/** localStorage flag for the first-run controls overlay. */
+const TOUR_KEY = "voxel-buildkit.tour.seen";
 
 interface LoadedStructure {
   name: string;
@@ -56,6 +60,13 @@ export function App() {
   const [undoStack, setUndoStack] = useState<StructureGrid[]>([]);
   const [panelOpen, setPanelOpen] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [picked, setPicked] = useState<PickedBlock | null>(null);
+  const [hovered, setHovered] = useState<PickedBlock | null>(null);
+  const [sliceOnly, setSliceOnly] = useState(false);
+  const [geometry, setGeometry] = useState<GeometryTable | null>(null);
+  const [geometryState, setGeometryState] = useState<"loading" | "ready" | "missing">("loading");
+  const [perf, setPerf] = useState({ drawn: 0, drawCalls: 0, triangles: 0, fps: 0 });
+  const [tourOpen, setTourOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<RendererHandle | null>(null);
@@ -117,23 +128,70 @@ export function App() {
     };
   }, []);
 
+  // Load the generated block geometry table. It is ~150 KB gzipped and fetched
+  // separately from the JS bundle, so the panel still starts instantly.
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${import.meta.env.BASE_URL}geometry/blocks-26.3.json`)
+      .then((response) => {
+        const type = response.headers.get("content-type") ?? "";
+        if (!response.ok || !type.includes("json")) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then((table: GeometryTable) => {
+        if (cancelled) return;
+        setGeometry(table);
+        setGeometryState("ready");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setGeometry(null);
+        setGeometryState("missing");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // First-run controls overlay, remembered in localStorage.
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem(TOUR_KEY)) setTourOpen(true);
+    } catch {
+      /* private mode: show nothing extra */
+    }
+  }, []);
+
   // ── renderer lifecycle ────────────────────────────────────────────────────
   useEffect(() => {
     if (!loaded || !canvasRef.current) return;
     const handle = createRenderer(canvasRef.current, loaded.grid, {
       textureBase,
-      onTextureProgress: () => setTextureState(textureBase ? "ready" : "missing"),
+      onPick: (block) => setPicked(block),
+      onHover: (block) => setHovered(block),
+      onCutChange: (y) => setCutY(y),
     });
     rendererRef.current = handle;
+    const timer = window.setInterval(() => setPerf(handle.stats()), 600);
     return () => {
+      window.clearInterval(timer);
       handle.dispose();
       rendererRef.current = null;
     };
   }, [loaded, textureBase]);
 
+  // Hand the geometry table over once it has loaded (and on every new structure).
   useEffect(() => {
-    rendererRef.current?.setCutY(cutY);
-  }, [cutY]);
+    rendererRef.current?.setGeometryTable(geometry);
+  }, [geometry, loaded]);
+
+  useEffect(() => {
+    if (sliceOnly) {
+      rendererRef.current?.setSliceOnly(cutY);
+    } else {
+      rendererRef.current?.setCutY(cutY);
+    }
+  }, [cutY, sliceOnly]);
 
   useEffect(() => {
     rendererRef.current?.setWireframe(wireframe);
@@ -252,6 +310,15 @@ export function App() {
     setToast(`OK · ${result.overrides.preset}`);
   }
 
+  function dismissTour() {
+    setTourOpen(false);
+    try {
+      localStorage.setItem(TOUR_KEY, "1");
+    } catch {
+      /* private mode */
+    }
+  }
+
   const dropHandlers = {
     onDragOver: (event: React.DragEvent) => {
       event.preventDefault();
@@ -353,8 +420,25 @@ export function App() {
               <div className="viewport-hud">
                 <span>{t(locale, "orbitHint")}</span>
                 <span className="drawn">{loaded.grid.cells.size} blocks</span>
+                {hovered && !picked && (
+                  <span className="hover-readout">
+                    {prettyBlock(hovered.block)} [{hovered.pos.join(", ")}]
+                  </span>
+                )}
               </div>
               <div className="viewport-tools">
+                <div className="view-presets" role="group">
+                  {(["iso", "top", "front"] as CameraPreset[]).map((preset) => (
+                    <button
+                      key={preset}
+                      className="ghost small"
+                      data-view={preset}
+                      onClick={() => rendererRef.current?.setCamera(preset)}
+                    >
+                      {preset === "iso" ? t(locale, "viewIso") : preset === "top" ? t(locale, "viewTop") : t(locale, "viewFront")}
+                    </button>
+                  ))}
+                </div>
                 <label className="cut">
                   <span>{t(locale, "cutY")}</span>
                   <input
@@ -369,12 +453,20 @@ export function App() {
                   />
                   <b>{cutY === null ? t(locale, "cutAll") : `y ≤ ${cutY}`}</b>
                 </label>
+                <label className="slice-toggle" title={t(locale, "sliceHint")}>
+                  <input type="checkbox" checked={sliceOnly} onChange={(event) => setSliceOnly(event.target.checked)} />
+                  <span>{t(locale, "sliceMode")}</span>
+                </label>
                 <button className="ghost small" onClick={() => rendererRef.current?.resetCamera()}>
                   {t(locale, "resetView")}
                 </button>
                 <button className={`ghost small ${wireframe ? "on" : ""}`} onClick={() => setWireframe((w) => !w)}>
                   {t(locale, "wireframe")}
                 </button>
+              </div>
+              <div className="viewport-perf">
+                {t(locale, "perf", { fps: perf.fps, calls: perf.drawCalls, tris: perf.triangles.toLocaleString() })}
+                {geometryState === "missing" && <span className="warn-chip">geometry</span>}
               </div>
             </div>
           )}
@@ -458,6 +550,64 @@ export function App() {
                   </div>
                 </div>
               </div>
+
+              {(picked || geometryState === "missing") && (
+                <div className="card inspector">
+                  {picked ? (
+                    <>
+                      <div className="inspector-head">
+                        <strong>{prettyBlock(picked.block)}</strong>
+                        <span className="pos">[{picked.pos.join(", ")}]</span>
+                        <button className="ghost tiny" onClick={() => { setPicked(null); rendererRef.current?.focus(null); }}>
+                          {t(locale, "clearSelection")}
+                        </button>
+                      </div>
+                      <code className="blockid">{picked.block}</code>
+                      <div className="props">
+                        <span className="props-label">{t(locale, "properties")}</span>
+                        {Object.keys(picked.props).length === 0 ? (
+                          <span className="muted">{t(locale, "noProperties")}</span>
+                        ) : (
+                          <div className="prop-list">
+                            {Object.entries(picked.props)
+                              .sort(([a], [b]) => a.localeCompare(b))
+                              .map(([key, value]) => (
+                                <span className="prop" key={key}>
+                                  <em>{key}</em>
+                                  <b>{value}</b>
+                                </span>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                      {(() => {
+                        const at = (report?.errors ?? []).concat(report?.warnings ?? []).filter(
+                          (f) => f.pos && f.pos.every((v, i) => v === picked.pos[i]),
+                        );
+                        if (!at.length) return null;
+                        return (
+                          <div className="props">
+                            <span className="props-label">{t(locale, "issuesForBlock")}</span>
+                            <div className="prop-list">
+                              {at.map((finding, index) => (
+                                <span className="prop issue" key={index}>
+                                  <em>{finding.code}</em>
+                                  <b>{ruleLabel(locale, finding.code)}</b>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </>
+                  ) : (
+                    <>
+                      <strong>{t(locale, "geometryMissing")}</strong>
+                      <p className="muted">{t(locale, "geometryMissingHint")}</p>
+                    </>
+                  )}
+                </div>
+              )}
 
               <div className="card issues">
                 <div className="issues-head">
@@ -549,6 +699,24 @@ export function App() {
           event.target.value = "";
         }}
       />
+
+      {tourOpen && (
+        <div className="tour-backdrop" onClick={() => dismissTour()}>
+          <div className="tour" onClick={(event) => event.stopPropagation()}>
+            <strong>{t(locale, "tourTitle")}</strong>
+            <ul>
+              <li><kbd>drag</kbd> {t(locale, "tourOrbit")}</li>
+              <li><kbd>scroll</kbd> {t(locale, "tourZoom")}</li>
+              <li><kbd>click</kbd> {t(locale, "tourClick")}</li>
+              <li><kbd>right</kbd> {t(locale, "tourPan")}</li>
+            </ul>
+            <p className="muted">{t(locale, "tourKeys")}</p>
+            <button className="primary" onClick={() => dismissTour()}>
+              {t(locale, "tourGot")}
+            </button>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="toast" role="status" onClick={() => setToast(null)}>

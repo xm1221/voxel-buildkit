@@ -57,13 +57,38 @@ jobs:
       - name: Docs match reality
         run: node scripts/check-docs.mjs
 
+      # The geometry table is generated, not committed by hand; derive it before the
+      # web build so the panel actually ships real block shapes.
+      - name: Derive block geometry
+        run: node scripts/derive-geometry.mjs
+
+      - name: Geometry is reproducible
+        run: node scripts/derive-geometry.mjs --check
+
       - name: Build
         run: pnpm -r build
 
       - name: Test
         run: pnpm -r test
 
-      # A panel built without textures is a broken release, not a degraded one.
+      # A panel without the geometry table silently falls back to plain cubes, which
+      # looks like a deliberate style rather than a bug. Fail loudly instead.
+      - name: Assert the build contains block geometry
+        run: |
+          set -euo pipefail
+          table=apps/web/dist/geometry/blocks-26.3.json
+          if [ ! -f "$table" ]; then
+            echo "::error::$table is missing from the build"
+            exit 1
+          fi
+          blocks=$(node -e "const t=require('./$table');console.log(Object.keys(t.blocks).length)")
+          echo "blocks with geometry in dist: $blocks"
+          if [ "$blocks" -lt 1100 ]; then
+            echo "::error::expected 1100+ blocks with geometry, found $blocks"
+            exit 1
+          fi
+
+      # A panel built without textures is a broken one, not a degraded one.
       - name: Assert the build actually contains textures
         run: |
           count=$(find apps/web/dist/vanilla -name '*.png' 2>/dev/null | wc -l)
